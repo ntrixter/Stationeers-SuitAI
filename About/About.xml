@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetadata xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>Suit AI</Name>
+  <ModID>com.local.suitai</ModID>
+  <Author>wtf_t</Author>
+  <Version>0.1.0</Version>
+  <Description>In-game suit AI panel (F6) that talks to Claude through the locally installed Claude Code CLI and the StationMCP sidecar.</Description>
+  <Tags>
+    <Tag>StationeersLaunchPad</Tag>
+  </Tags>
+  <Dependencies />
+  <LoadBefore />
+  <LoadAfter />
+  <InGameDescription><![CDATA[<size=30><color=#ffa500>Suit AI</color></size>
+
+Press F6 to open the suit AI panel.
+
+Uses the Claude Code CLI installed on this computer, signed in with your own Claude account, plus the StationMCP sidecar for access to your logic networks.
+
+Settings: BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
+</ModMetadata>

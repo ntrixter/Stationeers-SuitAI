@@ -1,0 +1,634 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace SuitAI;
+
+public sealed class ModelOption
+{
+    public string Alias;
+    public string Label;
+    public ModelOption(string alias, string label) { Alias = alias; Label = label; }
+}
+
+/// <summary>Session, process and protocol logic. Runs on Unity's main thread.</summary>
+public sealed class SuitAiController : ISuitAi
+{
+    public static readonly ModelOption[] Models =
+    {
+        new ModelOption("opus", "Opus"),
+        new ModelOption("sonnet", "Sonnet"),
+        new ModelOption("haiku", "Haiku"),
+        new ModelOption("fable", "Fable"),
+    };
+
+    // StationMCP tools that change the game. Everything else from StationMCP is read-only.
+    private static readonly string[] WriteTools =
+    {
+        "mcp__stationeers__write_logic",
+        "mcp__stationeers__write_logic_many",
+        "mcp__stationeers__write_memory",
+        "mcp__stationeers__set_ic_source",
+        "mcp__stationeers__control_ic_execution",
+        "Edit",
+        "Write",
+    };
+
+    public SessionStore Store { get; }
+    public SessionInfo Active { get; private set; }
+    public bool Busy { get; private set; }
+    public string Status { get; private set; } = "Standby";
+    public string LastModelName { get; private set; }
+    public int PendingApprovals => Active?.Log?.Count(e => e.Approval != null && !e.Approval.Resolved) ?? 0;
+    public event Action ContentChanged;
+
+    private ClaudeProcess _process;
+    private string _processSessionId;
+    private string _processEffort;
+    private ChatEntry _streaming;
+    private readonly HashSet<string> _streamedMessageIds = new HashSet<string>();
+    private string _currentMessageId;
+
+    // Usage is per account, so every controller (local and remote players) shares the latest reading.
+    private static UsageWindow _sharedFive, _sharedSeven;
+
+    private readonly bool _local;
+    private bool _auto;
+
+    public IEnumerable<SessionInfo> Sessions => Store.Ordered;
+    public bool HasSessions => Store.Index.Sessions.Count > 0;
+    public UsageWindow FiveHour => _sharedFive ?? Store.Index.FiveHour;
+    public UsageWindow SevenDay => _sharedSeven ?? Store.Index.SevenDay;
+    public string Banner => null;
+
+    /// <summary>Local players use the config value; remote players keep their own setting.</summary>
+    public bool AutoApprove
+    {
+        get => _local ? SuitAiConfig.AutoApprove : _auto;
+        set { if (_local) SuitAiConfig.AutoApprove = value; else _auto = value; }
+    }
+
+    public SuitAiController() : this(SuitAiConfig.DataDir, true) { }
+
+    public SuitAiController(string dataDir, bool local)
+    {
+        _local = local;
+        Store = new SessionStore(dataDir);
+        var active = Store.Find(Store.Index.ActiveId) ?? Store.Ordered.FirstOrDefault();
+        if (active != null) Select(active);
+    }
+
+    // ---------- sessions ----------
+
+    public void Select(SessionInfo s)
+    {
+        if (Active == s) return;
+        if (Busy) Interrupt();
+        StopProcess();
+        Busy = false;
+        _streaming = null;
+        Store.SaveLog(Active);
+        Store.LoadLog(s);
+        Active = s;
+        Store.Index.ActiveId = s.Id;
+        Store.Save();
+        Status = "Standby";
+        Changed();
+    }
+
+    public SessionInfo NewSession()
+    {
+        var model = Active?.Model ?? SuitAiConfig.DefaultModel.Value;
+        var effort = Active != null ? Active.Effort : NullIfEmpty(SuitAiConfig.DefaultEffort.Value);
+        var s = Store.Create(model, effort);
+        Select(s);
+        return s;
+    }
+
+    public void Rename(SessionInfo s, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return;
+        s.Name = name.Trim();
+        s.Named = true;
+        Store.Save();
+    }
+
+    public void Delete(SessionInfo s)
+    {
+        if (s == Active)
+        {
+            StopProcess();
+            Active = null;
+            Busy = false;
+        }
+        Store.Delete(s, SuitAiConfig.ResolveWorkingDirectory());
+        var next = Store.Ordered.FirstOrDefault();
+        if (Active == null && next != null) Select(next);
+        Changed();
+    }
+
+    public void SetModel(string alias)
+    {
+        if (Active == null) NewSession();
+        if (Active.Model == alias) return;
+        Active.Model = alias;
+        Store.Save();
+        if (!Busy) StopProcess(); // restarted with --resume and the new model on the next message
+        Add(EntryKind.System, $"Model set to {LabelFor(alias)}.");
+    }
+
+    public static readonly string[] Efforts = { "low", "medium", "high", "xhigh", "max" };
+
+    /// <summary>Sets the thinking effort for this session. null or "" = Claude Code's default.</summary>
+    public void SetEffort(string effort)
+    {
+        effort = NullIfEmpty(effort);
+        if (effort != null && !Efforts.Contains(effort)) return;
+        if (Active == null) NewSession();
+        if (Active.Effort == effort) return;
+        Active.Effort = effort;
+        Store.Save();
+        if (!Busy) StopProcess(); // restarted with --resume and the new effort on the next message
+        Add(EntryKind.System, $"Effort set to {EffortLabel(effort)}.");
+    }
+
+    public static string EffortLabel(string effort) => string.IsNullOrEmpty(effort) ? "Default" : char.ToUpperInvariant(effort[0]) + effort.Substring(1);
+
+    private static string NullIfEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim().ToLowerInvariant();
+
+    public static string LabelFor(string alias) =>
+        Models.FirstOrDefault(m => m.Alias == alias)?.Label ?? alias;
+
+    // ---------- conversation ----------
+
+    public void Send(string text)
+    {
+        text = text?.Trim();
+        if (string.IsNullOrEmpty(text) || Busy) return;
+        if (Active == null) NewSession();
+
+        if (!Active.Named && Active.Log.All(e => e.Kind != EntryKind.User))
+            Active.Name = text.Length > 40 ? text.Substring(0, 40).TrimEnd() + "…" : text;
+        Active.LastUsed = DateTime.Now;
+        Store.Save();
+
+        Add(EntryKind.User, text);
+        if (!EnsureProcess()) return;
+
+        _process.Send(new JObject
+        {
+            ["type"] = "user",
+            ["message"] = new JObject { ["role"] = "user", ["content"] = text }
+        });
+        Busy = true;
+        Status = "Thinking";
+        _streaming = null;
+    }
+
+    public void Interrupt()
+    {
+        if (!Busy || _process == null) return;
+        foreach (var e in Active.Log.Where(e => e.Approval != null && !e.Approval.Resolved).ToList())
+            Resolve(e, false);
+        _process.Send(new JObject
+        {
+            ["type"] = "control_request",
+            ["request_id"] = Guid.NewGuid().ToString(),
+            ["request"] = new JObject { ["subtype"] = "interrupt" }
+        });
+        Status = "Stopping";
+    }
+
+    public void Resolve(ChatEntry entry, bool approve)
+    {
+        var a = entry.Approval;
+        if (a == null || a.Resolved) return;
+        a.Resolved = true;
+        RespondPermission(a.RequestId, a.Input, approve);
+        entry.Text = $"{ToolLabel(a.ToolName)} — {(approve ? "APPROVED" : "DENIED")}\n{a.Detail}";
+        entry.Version++;
+        Status = approve ? "Working" : "Thinking";
+        Changed();
+    }
+
+    // ---------- process ----------
+
+    private bool EnsureProcess()
+    {
+        if (_process != null && _process.Alive && _processSessionId == Active.Id && _process.Model == Active.Model && _processEffort == Active.Effort)
+            return true;
+        StopProcess();
+
+        var exe = SuitAiConfig.ResolveClaudePath();
+        if (exe == null)
+        {
+            Add(EntryKind.Error, "claude.exe not found. Install Claude Code or set ClaudePath in BepInEx\\config\\" + SuitAiMod.ModId + ".cfg.");
+            return false;
+        }
+
+        var cwd = SuitAiConfig.ResolveWorkingDirectory();
+        string mcpConfig, settings, prompt;
+        try
+        {
+            mcpConfig = WriteMcpConfig();
+            settings = WriteSettings();
+            prompt = EnsurePromptFile();
+        }
+        catch (Exception e)
+        {
+            Add(EntryKind.Error, "Setup failed: " + e.Message);
+            return false;
+        }
+
+        var args = new List<string>
+        {
+            "-p",
+            "--input-format", "stream-json",
+            "--output-format", "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model", Active.Model,
+            "--permission-prompt-tool", "stdio",
+            "--tools", "Read,Glob,Grep,Edit,Write,Bash",
+            "--settings", settings,
+            "--append-system-prompt-file", prompt,
+        };
+        if (!string.IsNullOrEmpty(Active.Effort)) { args.Add("--effort"); args.Add(Active.Effort); }
+        if (mcpConfig != null)
+        {
+            args.Add("--strict-mcp-config");
+            args.Add("--mcp-config");
+            args.Add(mcpConfig);
+        }
+        if (SessionStore.TranscriptExists(cwd, Active.Id)) { args.Add("--resume"); args.Add(Active.Id); }
+        else { args.Add("--session-id"); args.Add(Active.Id); }
+
+        try
+        {
+            _process = new ClaudeProcess();
+            _process.Start(exe, cwd, args, Active.Model);
+            _processSessionId = Active.Id;
+            _processEffort = Active.Effort;
+            return true;
+        }
+        catch (Exception e)
+        {
+            Add(EntryKind.Error, "Could not start claude: " + e.Message);
+            _process = null;
+            return false;
+        }
+    }
+
+    public void StopProcess()
+    {
+        _process?.Dispose();
+        _process = null;
+        _processSessionId = null;
+    }
+
+    public void Dispose()
+    {
+        Store.SaveLog(Active);
+        Store.Save();
+        StopProcess();
+    }
+
+    private string WriteMcpConfig()
+    {
+        JObject server = null;
+        var exe = SuitAiConfig.StationMcpServerPath.Value;
+        if (!string.IsNullOrWhiteSpace(exe))
+        {
+            server = new JObject { ["type"] = "stdio", ["command"] = exe, ["args"] = new JArray() };
+        }
+        else
+        {
+            var claudeJson = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude.json");
+            if (File.Exists(claudeJson))
+            {
+                var root = JObject.Parse(File.ReadAllText(claudeJson));
+                server = root["mcpServers"]?["stationeers"] as JObject;
+            }
+        }
+        if (server == null)
+        {
+            Add(EntryKind.Error, "StationMCP server not configured. Set StationMcpServerPath in the mod config. Continuing without game tools.");
+            return null;
+        }
+        var path = Path.Combine(SuitAiConfig.DataDir, "mcp.json");
+        File.WriteAllText(path, new JObject { ["mcpServers"] = new JObject { ["stationeers"] = server } }.ToString());
+        return path;
+    }
+
+    private static string WriteSettings()
+    {
+        // "ask" beats any "allow" in the user's own settings, so writes always reach the panel.
+        // Every Bash call is asked too; GitGuard then decides (git only).
+        var settings = new JObject
+        {
+            ["permissions"] = new JObject
+            {
+                ["allow"] = new JArray("mcp__stationeers", "Read", "Glob", "Grep"),
+                ["ask"] = new JArray(WriteTools.Append("Bash").Cast<object>().ToArray()),
+            }
+        };
+        var path = Path.Combine(SuitAiConfig.DataDir, "settings.json");
+        File.WriteAllText(path, settings.ToString());
+        return path;
+    }
+
+    private static string EnsurePromptFile()
+    {
+        // The file is user-editable. It is only rewritten while it still carries a default marker
+        // from an older version; delete the first line to keep your own edits.
+        const string marker = "<!-- suit-ai default prompt v4 -->";
+        var path = Path.Combine(SuitAiConfig.DataDir, "suit-ai-prompt.md");
+        var existing = File.Exists(path) ? File.ReadAllText(path) : null;
+        bool isOldDefault = existing != null && existing.StartsWith("<!-- suit-ai default prompt") && !existing.StartsWith(marker);
+        bool isV1Default = existing != null && existing.StartsWith("You are SUIT AI, the assistant built into the player's suit");
+        if (existing == null || isOldDefault || isV1Default)
+        {
+            File.WriteAllText(path, marker + "\n" +
+@"You are SUIT AI, the assistant built into the player's suit in Stationeers. The player talks to you through an in-game panel.
+
+How to answer:
+- Answer exactly what was asked, accurately, in as few words as it takes. Usually one to three sentences.
+- No extra detail, background, caveats, alternatives or follow-up suggestions unless the player asks for them.
+- No preamble and no recap. Do not restate the question.
+- If the player asks for more detail, then give it.
+- The panel renders **bold**, `inline code`, # headings and - bullet lists. It does not render tables or images.
+
+Accuracy:
+- Read live values with the stationeers tools before quoting them. Never guess a value.
+- If you do not know or cannot check, say so in one sentence.
+
+Changes to the game:
+- Game writes (write_logic, write_logic_many, write_memory, set_ic_source, control_ic_execution) and file edits are shown to the player as an Approve/Deny prompt in the panel, or auto-approved if the player chose Auto. That prompt is the confirmation: call the tool when the change is needed instead of asking in text first.
+- If a call is denied, say in one sentence what you would have done, then stop.
+
+Git:
+- The Bash tool runs git only. Allowed: status, diff, log, show, rev-parse, ls-files, blame, add, commit. Anything else (push, pull, reset, checkout, other programs) is blocked.
+- Never use Bash to search, list or read files. No grep, ls, cat, head, tail, find or sed. Use the Grep tool to search file contents, Glob to list files and Read to read them.
+- Never pipe (|) or chain with ;. Instead of `git log | head`, use git's own limits such as `git log --oneline -n 10` or `git show --stat HEAD`.
+- One git command per call, or segments joined with && (cd <path> is allowed). No ; | > < $ or backticks. Use `git -C <repo>` or `cd <repo> &&` to target a repository.
+- After you change files that are inside a git repository, commit them: `git add <the files you changed>` then `git commit -m ""<short summary>""`. Stage only files you changed. add and commit go through the same Approve/Deny prompt.
+- Do not add a Claude-Session trailer to commit messages.
+");
+        }
+        return path;
+    }
+
+    // ---------- event pump ----------
+
+    public void Update()
+    {
+        if (_process == null) return;
+        int budget = 200;
+        while (budget-- > 0 && _process != null && _process.TryRead(out var line))
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            JObject o;
+            try { o = JObject.Parse(line); }
+            catch { continue; }
+            try { Handle(o); }
+            catch (Exception e) { Log.Error("Event handling failed", e); }
+        }
+
+        if (_process != null && !_process.Alive && !_process.TryRead(out _))
+        {
+            var err = _process.DrainStderr();
+            if (Busy || !string.IsNullOrEmpty(err))
+                Add(EntryKind.Error, "Suit AI link lost." + (string.IsNullOrEmpty(err) ? "" : "\n" + Trim(err, 600)));
+            _process = null;
+            _processSessionId = null;
+            Busy = false;
+            Status = "Offline";
+            Store.SaveLog(Active);
+        }
+    }
+
+    private void Handle(JObject o)
+    {
+        switch ((string)o["type"])
+        {
+            case "stream_event": HandleStreamEvent(o); break;
+            case "assistant": HandleAssistant(o); break;
+            case "user": HandleToolResults(o); break;
+            case "control_request": HandleControlRequest(o); break;
+            case "rate_limit_event": HandleRateLimit(o); break;
+            case "result": HandleResult(o); break;
+        }
+    }
+
+    private void HandleStreamEvent(JObject o)
+    {
+        if (o["parent_tool_use_id"]?.Type == JTokenType.String) return;
+        var ev = o["event"] as JObject;
+        if (ev == null) return;
+        switch ((string)ev["type"])
+        {
+            case "message_start":
+                _currentMessageId = (string)ev["message"]?["id"];
+                _streaming = null;
+                break;
+            case "content_block_start":
+                _streaming = null;
+                break;
+            case "content_block_delta":
+                if ((string)ev["delta"]?["type"] != "text_delta") break;
+                var text = (string)ev["delta"]["text"];
+                if (string.IsNullOrEmpty(text)) break;
+                if (_currentMessageId != null) _streamedMessageIds.Add(_currentMessageId);
+                if (_streaming == null) _streaming = Add(EntryKind.Assistant, "");
+                _streaming.Append(text);
+                Status = "Responding";
+                Changed();
+                break;
+        }
+    }
+
+    private void HandleAssistant(JObject o)
+    {
+        if (o["parent_tool_use_id"]?.Type == JTokenType.String) return;
+        var msg = o["message"] as JObject;
+        if (msg == null) return;
+        var model = (string)msg["model"];
+        if (!string.IsNullOrEmpty(model)) LastModelName = model;
+        var id = (string)msg["id"];
+        foreach (var block in msg["content"] as JArray ?? new JArray())
+        {
+            switch ((string)block["type"])
+            {
+                case "text":
+                    if (id == null || !_streamedMessageIds.Contains(id))
+                        Add(EntryKind.Assistant, (string)block["text"]);
+                    break;
+                case "tool_use":
+                    var name = (string)block["name"];
+                    Add(EntryKind.Tool, $"{ToolLabel(name)} {Trim(Compact(block["input"]), 140)}");
+                    Status = "Using " + ToolLabel(name);
+                    _streaming = null;
+                    break;
+            }
+        }
+    }
+
+    private void HandleToolResults(JObject o)
+    {
+        if (o["parent_tool_use_id"]?.Type == JTokenType.String) return;
+        if (!(o["message"]?["content"] is JArray content)) return;
+        foreach (var block in content)
+        {
+            if ((string)block["type"] != "tool_result" || block["is_error"]?.Value<bool>() != true) continue;
+            var c = block["content"];
+            var text = c?.Type == JTokenType.String ? (string)c : Compact(c);
+            Add(EntryKind.Error, Trim(text, 300));
+        }
+    }
+
+    private void HandleControlRequest(JObject o)
+    {
+        var requestId = (string)o["request_id"];
+        var req = o["request"] as JObject;
+        if ((string)req?["subtype"] != "can_use_tool")
+        {
+            _process.Send(new JObject
+            {
+                ["type"] = "control_response",
+                ["response"] = new JObject
+                {
+                    ["subtype"] = "error",
+                    ["request_id"] = requestId,
+                    ["error"] = "Not supported by Suit AI"
+                }
+            });
+            return;
+        }
+
+        var tool = (string)req["tool_name"];
+        var input = req["input"] as JObject ?? new JObject();
+        var detail = Trim(Describe(tool, input), 1200);
+
+        if (tool == "Bash")
+        {
+            var verdict = GitGuard.Check((string)input["command"], out var reason);
+            if (verdict == GitGuard.Verdict.Deny)
+            {
+                RespondPermission(requestId, input, false, "Blocked by Suit AI: " + reason);
+                Add(EntryKind.Error, $"Blocked: {Trim((string)input["command"], 140)}\n{reason}");
+                return;
+            }
+            if (verdict == GitGuard.Verdict.Read)
+            {
+                RespondPermission(requestId, input, true);
+                return;
+            }
+        }
+
+        if (AutoApprove)
+        {
+            RespondPermission(requestId, input, true);
+            Add(EntryKind.Tool, $"AUTO-APPROVED {ToolLabel(tool)} {Trim(Compact(input), 140)}");
+            return;
+        }
+
+        var entry = Add(EntryKind.Approval, $"{ToolLabel(tool)} — awaiting approval\n{detail}");
+        entry.Approval = new PendingApproval { RequestId = requestId, ToolName = tool, Input = input, Detail = detail };
+        Status = "Awaiting approval";
+        Changed();
+    }
+
+    private void RespondPermission(string requestId, JObject input, bool allow, string denyMessage = null)
+    {
+        var decision = allow
+            ? new JObject { ["behavior"] = "allow", ["updatedInput"] = input }
+            : new JObject { ["behavior"] = "deny", ["message"] = denyMessage ?? "The player denied this action in the suit panel." };
+        _process?.Send(new JObject
+        {
+            ["type"] = "control_response",
+            ["response"] = new JObject { ["subtype"] = "success", ["request_id"] = requestId, ["response"] = decision }
+        });
+    }
+
+    private void HandleRateLimit(JObject o)
+    {
+        var windows = o["rate_limit_info"]?["unifiedWindows"] as JObject;
+        if (windows == null) return;
+        Store.Index.FiveHour = ReadWindow(windows["five_hour"]) ?? Store.Index.FiveHour;
+        Store.Index.SevenDay = ReadWindow(windows["seven_day"]) ?? Store.Index.SevenDay;
+        _sharedFive = Store.Index.FiveHour;
+        _sharedSeven = Store.Index.SevenDay;
+    }
+
+    private static UsageWindow ReadWindow(JToken t)
+    {
+        if (t == null || t["utilization"] == null) return null;
+        return new UsageWindow { Utilization = t["utilization"].Value<float>(), ResetsAt = t["resetsAt"]?.Value<long>() ?? 0 };
+    }
+
+    private void HandleResult(JObject o)
+    {
+        Busy = false;
+        _streaming = null;
+        _streamedMessageIds.Clear();
+        var subtype = (string)o["subtype"];
+        if (o["is_error"]?.Value<bool>() == true || (subtype != null && subtype != "success"))
+        {
+            var msg = (string)o["result"];
+            if (string.IsNullOrEmpty(msg) && o["errors"] is JArray errs) msg = string.Join("\n", errs.Select(e => e.ToString()));
+            if (subtype == "error_during_execution" && Status == "Stopping") Add(EntryKind.System, "Stopped.");
+            else Add(EntryKind.Error, string.IsNullOrEmpty(msg) ? "Request failed (" + subtype + ")." : Trim(msg, 600));
+        }
+        Status = "Standby";
+        Active.LastUsed = DateTime.Now;
+        Store.SaveLog(Active);
+        Store.Save();
+        Changed();
+    }
+
+    // ---------- helpers ----------
+
+    private ChatEntry Add(EntryKind kind, string text)
+    {
+        if (Active == null) return new ChatEntry { Kind = kind, Text = text };
+        var e = new ChatEntry { Kind = kind, Text = text ?? "" };
+        Active.Log.Add(e);
+        Changed();
+        return e;
+    }
+
+    private void Changed() => ContentChanged?.Invoke();
+
+    public static string ToolLabel(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return "tool";
+        if (name == "Bash") return "git";
+        const string prefix = "mcp__stationeers__";
+        return name.StartsWith(prefix) ? name.Substring(prefix.Length) : name;
+    }
+
+    private static string Describe(string tool, JObject input)
+    {
+        if (tool == "Bash") return (string)input["command"] ?? "";
+        if (tool == "mcp__stationeers__set_ic_source")
+        {
+            var copy = (JObject)input.DeepClone();
+            var src = copy.Properties().FirstOrDefault(p => p.Value.Type == JTokenType.String && ((string)p.Value).Contains("\n"));
+            if (src != null)
+            {
+                var code = (string)src.Value;
+                src.Remove();
+                return Compact(copy) + "\n" + code;
+            }
+        }
+        return input.ToString(Formatting.Indented);
+    }
+
+    private static string Compact(JToken t) => t == null ? "" : t.ToString(Formatting.None);
+
+    private static string Trim(string s, int max) =>
+        string.IsNullOrEmpty(s) || s.Length <= max ? s : s.Substring(0, max) + "…";
+}

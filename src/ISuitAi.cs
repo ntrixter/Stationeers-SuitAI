@@ -1,0 +1,33 @@
+using System;
+using System.Collections.Generic;
+
+namespace SuitAI;
+
+/// <summary>What the panel needs from a backend: the local Claude controller, or the relay to the host's.</summary>
+public interface ISuitAi : IDisposable
+{
+    SessionInfo Active { get; }
+    IEnumerable<SessionInfo> Sessions { get; }
+    bool HasSessions { get; }
+    bool Busy { get; }
+    string Status { get; }
+    string LastModelName { get; }
+    int PendingApprovals { get; }
+    UsageWindow FiveHour { get; }
+    UsageWindow SevenDay { get; }
+    bool AutoApprove { get; set; }
+    /// <summary>Non-null when the panel should show a line under the title, e.g. "via host".</summary>
+    string Banner { get; }
+    event Action ContentChanged;
+
+    void Update();
+    void Select(SessionInfo s);
+    SessionInfo NewSession();
+    void Rename(SessionInfo s, string name);
+    void Delete(SessionInfo s);
+    void SetModel(string alias);
+    void SetEffort(string effort);
+    void Send(string text);
+    void Interrupt();
+    void Resolve(ChatEntry entry, bool approve);
+}

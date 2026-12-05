@@ -1,0 +1,115 @@
+using System;
+using System.IO;
+using BepInEx;
+using BepInEx.Configuration;
+using HarmonyLib;
+using StationeersMods.Interface;
+using UnityEngine;
+
+namespace SuitAI;
+
+[StationeersMod(ModId, DisplayName, Version)]
+public sealed class SuitAiMod : ModBehaviour
+{
+    public const string ModId = "com.local.suitai";
+    public const string DisplayName = "Suit AI";
+    public const string Version = "0.1.0";
+
+    public override void OnLoaded(ContentHandler contentHandler)
+    {
+        base.OnLoaded(contentHandler);
+        try
+        {
+            SuitAiConfig.Load();
+            new Harmony(ModId).PatchAll(typeof(SuitAiMod).Assembly);
+            var host = new GameObject("SuitAI");
+            DontDestroyOnLoad(host);
+            host.AddComponent<SuitAiPanel>();
+            Log.Info($"Loaded {Version}. Hotkey: {SuitAiConfig.Hotkey.Value}");
+        }
+        catch (Exception e)
+        {
+            Log.Error("Failed to initialise", e);
+        }
+    }
+}
+
+public static class Log
+{
+    public static void Info(string m) => Debug.Log("[SuitAI] " + m);
+    public static void Warn(string m) => Debug.LogWarning("[SuitAI] " + m);
+    public static void Error(string m, Exception e = null) => Debug.LogError("[SuitAI] " + m + (e != null ? ": " + e : ""));
+}
+
+public static class SuitAiConfig
+{
+    public static ConfigFile File;
+    public static ConfigEntry<KeyboardShortcut> Hotkey;
+    public static ConfigEntry<string> ClaudePath;
+    public static ConfigEntry<string> WorkingDirectory;
+    public static ConfigEntry<string> StationMcpServerPath;
+    public static ConfigEntry<string> DefaultModel;
+    public static ConfigEntry<string> DefaultEffort;
+    public static ConfigEntry<string> WriteApproval;
+    public static ConfigEntry<float> UiScale;
+    public static ConfigEntry<string> FontName;
+
+    public static string DataDir { get; private set; }
+
+    public static void Load()
+    {
+        File = new ConfigFile(Path.Combine(Paths.ConfigPath, SuitAiMod.ModId + ".cfg"), true);
+        Hotkey = File.Bind("General", "Hotkey", new KeyboardShortcut(KeyCode.F6), "Opens and closes the suit AI panel.");
+        ClaudePath = File.Bind("General", "ClaudePath", "",
+            "Full path to claude.exe. Empty = %USERPROFILE%\\.local\\bin\\claude.exe, then PATH.");
+        WorkingDirectory = File.Bind("General", "WorkingDirectory", "",
+            "Folder Claude runs in. Its CLAUDE.md and docs are loaded. Empty = BepInEx\\config\\SuitAI\\workspace.");
+        StationMcpServerPath = File.Bind("General", "StationMcpServerPath", "",
+            "Full path to StationMCP.Server.exe. Empty = copy the 'stationeers' server from %USERPROFILE%\\.claude.json.");
+        DefaultModel = File.Bind("General", "DefaultModel", "sonnet", "Model alias for new sessions: opus, sonnet, haiku or fable.");
+        DefaultEffort = File.Bind("General", "DefaultEffort", "",
+            "Thinking effort for new sessions: low, medium, high, xhigh or max. Empty = Claude Code's default.");
+        WriteApproval = File.Bind("General", "WriteApproval", "Ask",
+            new ConfigDescription("Ask = Approve/Deny prompt for writes. Auto = approve writes automatically.",
+                new AcceptableValueList<string>("Ask", "Auto")));
+        UiScale = File.Bind("Appearance", "UiScale", 1f, "Panel scale.");
+        FontName = File.Bind("Appearance", "FontName", "",
+            "Name of a game font to use for the panel. Empty = auto. Available names are logged at startup.");
+
+        DataDir = Path.Combine(Paths.ConfigPath, "SuitAI");
+        Directory.CreateDirectory(DataDir);
+    }
+
+    public static bool AutoApprove
+    {
+        get => string.Equals(WriteApproval.Value, "Auto", StringComparison.OrdinalIgnoreCase);
+        set => WriteApproval.Value = value ? "Auto" : "Ask";
+    }
+
+    public static string ResolveWorkingDirectory()
+    {
+        var dir = WorkingDirectory.Value;
+        if (string.IsNullOrWhiteSpace(dir)) dir = Path.Combine(DataDir, "workspace");
+        Directory.CreateDirectory(dir);
+        return Path.GetFullPath(dir);
+    }
+
+    public static string ResolveClaudePath()
+    {
+        var p = ClaudePath.Value;
+        if (!string.IsNullOrWhiteSpace(p)) return System.IO.File.Exists(p) ? p : null;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var local = Path.Combine(home, ".local", "bin", "claude.exe");
+        if (System.IO.File.Exists(local)) return local;
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        {
+            try
+            {
+                var c = Path.Combine(dir.Trim(), "claude.exe");
+                if (System.IO.File.Exists(c)) return c;
+            }
+            catch { }
+        }
+        return null;
+    }
+}

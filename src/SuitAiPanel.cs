@@ -1,0 +1,962 @@
+using System.Globalization;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using Assets.Scripts;
+using Assets.Scripts.UI;
+using TMPro;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+namespace SuitAI;
+
+/// <summary>
+/// The Suit AI window. Built with the game's own UI system and Stationpedia styling.
+/// Registers as an IModal while open so the game keeps the cursor free, like the Stationpedia.
+/// </summary>
+public sealed class SuitAiPanel : MonoBehaviour, IModal
+{
+    private const string InputStateKey = "SuitAI";
+
+    public static SuitAiPanel Instance { get; private set; }
+    public bool UnlockCursor => _open;
+
+    private ISuitAi _ai;
+    private SuitAiController _local;
+    private RemoteSuitAi _remote;
+    private bool _open, _built, _unseenReply, _wasBusy, _sendRequested, _forceScroll, _dirty, _listDirty;
+    private float _anim;
+
+    private enum Popup { None, Sessions, Models, Effort }
+    private Popup _popup;
+    private SessionInfo _renaming, _confirmDelete;
+
+    // UI
+    private GameObject _canvasGo;
+    private RectTransform _window;
+    private CanvasGroup _group;
+    private TextMeshProUGUI _status;
+    private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _askBtn, _autoBtn, _sendBtn;
+    private ScrollRect _chatScroll, _listScroll;
+    private RectTransform _chatContent, _listContent;
+    private TextMeshProUGUI _emptyHint;
+    private TMP_InputField _input;
+    private Image _fiveFill, _sevenFill;
+    private TextMeshProUGUI _fiveText, _sevenText;
+    private RectTransform _hud;
+    private TextMeshProUGUI _hudText;
+    private Vector2? _savedPos, _savedSize;
+    private float _k = 1f; // spacing scale relative to the game font size
+
+    private sealed class EntryView
+    {
+        public GameObject Root;
+        public TextMeshProUGUI Text;
+        public GameObject Buttons;
+        public int Version = -1;
+    }
+    private readonly Dictionary<ChatEntry, EntryView> _views = new Dictionary<ChatEntry, EntryView>();
+    private SessionInfo _viewSession;
+
+    // ---------- lifecycle ----------
+
+    private void Awake()
+    {
+        Instance = this;
+        _local = new SuitAiController();
+        _local.ContentChanged += MarkDirty;
+        _ai = _local;
+    }
+
+    private void MarkDirty() => _dirty = true;
+
+    private void OnDestroy()
+    {
+        DisposeAll();
+        if (Instance == this) Instance = null;
+    }
+
+    private void OnApplicationQuit() => DisposeAll();
+
+    private void DisposeAll()
+    {
+        _local?.Dispose();
+        _remote?.Dispose();
+        SuitAiHost.Shutdown();
+    }
+
+    /// <summary>As a client of someone else's game, the panel talks to the host's Suit AI; otherwise to the local one.</summary>
+    private void PickBackend()
+    {
+        bool client = false;
+        try { client = SuitAiNet.IsClient && InGame(); }
+        catch { }
+
+        if (client && _remote == null)
+        {
+            _remote = new RemoteSuitAi();
+            _remote.ContentChanged += MarkDirty;
+        }
+        else if (!client && _remote != null && !SuitAiNet.IsClient)
+        {
+            _remote.ContentChanged -= MarkDirty;
+            _remote.Dispose();
+            _remote = null;
+        }
+
+        ISuitAi want = client && _remote != null ? _remote : _local;
+        if (want == _ai) return;
+        _ai = want;
+        _renaming = _confirmDelete = null;
+        _dirty = _listDirty = _forceScroll = true;
+    }
+
+    private void Update()
+    {
+        // Each step is isolated so one failure (logged once) cannot stop the hotkey or the panel.
+        Guard("backend", PickBackend);
+        Guard("host relay", SuitAiHost.Update);
+        Guard("update", () => _ai.Update());
+
+        if (_wasBusy && !_ai.Busy && !_open) _unseenReply = true;
+        _wasBusy = _ai.Busy;
+
+        if (_built && !_canvasGo) { _built = false; _open = false; _views.Clear(); _viewSession = null; }
+        if (!_built && InGame()) TryBuild();
+
+        bool pressed;
+        try { pressed = SuitAiConfig.Hotkey.Value.IsDown(); }
+        catch { pressed = false; }
+        if (pressed)
+        {
+            if (_open) Close();
+            else if (CanOpen()) Open();
+            else Log.Info($"Hotkey ignored: inGame={InGame()} built={_built} inputState={SafeInputState()}");
+        }
+
+        if (_sendRequested)
+        {
+            _sendRequested = false;
+            SendInput();
+        }
+
+        if (!_built) return;
+        UpdateHud();
+        if (!_open) return;
+
+        if (_anim < 1f)
+        {
+            _anim = Mathf.Min(1f, _anim + Time.unscaledDeltaTime / 0.14f);
+            float e = 1f - (1f - _anim) * (1f - _anim);
+            _group.alpha = e;
+            _window.localScale = Vector3.one * Mathf.Lerp(0.965f, 1f, e);
+        }
+        RefreshChrome();
+    }
+
+    private void LateUpdate()
+    {
+        if (!_open || !_built) return;
+        if (_dirty)
+        {
+            bool stick = _forceScroll || _chatScroll.verticalNormalizedPosition <= 0.02f;
+            _dirty = false;
+            SyncChat();
+            if (stick) ScrollToBottom();
+        }
+        if (_listDirty) { _listDirty = false; RebuildList(); }
+    }
+
+    private static bool InGame()
+    {
+        try { return GameManager.GameState == Assets.Scripts.GridSystem.GameState.Running; }
+        catch { return false; }
+    }
+
+    // The game font lacks ● ▼ ■, so use the bullet it has and a rotated chevron.
+    private const string Dot = "<size=140%>•</size>";
+    private const string Down = "<rotate=-90>›</rotate>";
+
+    private readonly HashSet<string> _reported = new HashSet<string>();
+
+    private void Guard(string step, Action action)
+    {
+        try { action(); }
+        catch (Exception e)
+        {
+            if (_reported.Add(step + e.GetType().Name)) Log.Error($"Step '{step}' failed (further repeats not logged)", e);
+        }
+    }
+
+    private static string SafeInputState()
+    {
+        try { return KeyManager.InputState.ToString(); }
+        catch (Exception e) { return "error: " + e.Message; }
+    }
+
+    private bool CanOpen()
+    {
+        if (!InGame()) return false;
+        try
+        {
+            var state = KeyManager.InputState;
+            return state != KeyInputState.Typing && state != KeyInputState.Paused;
+        }
+        catch { return true; }
+    }
+
+    public static bool IsOpen => Instance != null && Instance._open;
+
+    public static bool ConsumeEscape()
+    {
+        var p = Instance;
+        if (p == null || !p._open) return false;
+        if (p._popup != Popup.None) { p.SetPopup(Popup.None); return true; }
+        p.Close();
+        return true;
+    }
+
+    private void Open()
+    {
+        if (!_built && !TryBuild()) { Log.Warn("Panel could not be built yet."); return; }
+        _open = true;
+        _unseenReply = false;
+        _anim = 0f;
+        _group.alpha = 0f;
+        _window.gameObject.SetActive(true);
+        _window.SetAsLastSibling();
+        ClampWindow();
+        try { MouseModeController.AddModal(this); }
+        catch (Exception e) { Log.Warn("AddModal failed: " + e.Message); }
+        _dirty = true;
+        _forceScroll = true;
+        SetPopup(Popup.None);
+        FocusInput();
+    }
+
+    private void Close()
+    {
+        _open = false;
+        SetPopup(Popup.None);
+        if (_window) _window.gameObject.SetActive(false);
+        try
+        {
+            MouseModeController.RemoveModal(this);
+            KeyManager.RemoveInputState(InputStateKey);
+            var es = EventSystem.current;
+            if (es && _input && es.currentSelectedGameObject == _input.gameObject) es.SetSelectedGameObject(null);
+        }
+        catch (Exception e) { Log.Warn("Close cleanup failed: " + e.Message); }
+    }
+
+    // ---------- build ----------
+
+    private bool TryBuild()
+    {
+        try
+        {
+            GameStyle.TryResolve();
+            Build();
+            _built = true;
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Error("Building the panel failed", e);
+            if (_canvasGo) Destroy(_canvasGo);
+            _canvasGo = null;
+            return false;
+        }
+    }
+
+    private void Build()
+    {
+        _k = Mathf.Max(0.6f, GameStyle.BodySize / 22f);
+        float k = _k;
+
+        // Canvas: inside the game's UI canvas when available, so scaling matches the Stationpedia.
+        RectTransform canvasRt;
+        if (GameStyle.RootCanvas)
+        {
+            canvasRt = Ui.Rect("SuitAI Canvas", GameStyle.RootCanvas.transform);
+            Ui.Stretch(canvasRt);
+            _canvasGo = canvasRt.gameObject;
+            var c = _canvasGo.AddComponent<Canvas>();
+            c.overrideSorting = true;
+            int spOrder = 0;
+            try { spOrder = Stationpedia.Instance ? Stationpedia.Instance.ZLayer : 0; } catch { }
+            c.sortingOrder = Math.Max(spOrder + 5, 120);
+        }
+        else
+        {
+            _canvasGo = new GameObject("SuitAI Canvas", typeof(RectTransform));
+            DontDestroyOnLoad(_canvasGo);
+            var c = _canvasGo.AddComponent<Canvas>();
+            c.renderMode = RenderMode.ScreenSpaceOverlay;
+            c.sortingOrder = 500;
+            var scaler = _canvasGo.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920, 1080);
+            scaler.matchWidthOrHeight = 0.5f;
+            canvasRt = (RectTransform)_canvasGo.transform;
+        }
+        _canvasGo.AddComponent<GraphicRaycaster>();
+
+        BuildHud(canvasRt);
+
+        // Window
+        _window = Ui.Rect("SuitAI Window", canvasRt);
+        _window.anchorMin = _window.anchorMax = new Vector2(0.5f, 0.5f);
+        _window.pivot = new Vector2(0f, 1f);
+        var size = _savedSize ?? new Vector2(Mathf.Clamp(GameStyle.DefaultSize.x * 0.9f, 640f, 1500f), Mathf.Clamp(GameStyle.DefaultSize.y * 0.9f, 480f, 1300f));
+        _window.sizeDelta = size;
+        _window.anchoredPosition = _savedPos ?? new Vector2(-size.x / 2f, size.y / 2f);
+        Ui.Panel(_window, GameStyle.PanelSprite, GameStyle.PanelColor, GameStyle.PanelType, GameStyle.PanelPpu);
+        _group = _window.gameObject.AddComponent<CanvasGroup>();
+        Ui.Column(_window, 12 * k, new RectOffset((int)(22 * k), (int)(22 * k), (int)(16 * k), (int)(22 * k)));
+
+        BuildTitleBar(k);
+        BuildToolbar(k);
+        BuildUsage(k);
+        BuildBody(k);
+        BuildInput(k);
+        BuildResizeHandle(k);
+
+        _window.gameObject.SetActive(false);
+        Log.Info("Panel built.");
+    }
+
+    private void BuildTitleBar(float k)
+    {
+        var bar = Ui.Rect("TitleBar", _window);
+        Ui.Row(bar, 12 * k, expandHeight: false);
+        Ui.Layout(bar, minH: GameStyle.TitleSize * 1.5f, prefH: GameStyle.TitleSize * 1.5f, flexH: 0);
+        var hit = bar.gameObject.AddComponent<Image>();
+        hit.color = new Color(0, 0, 0, 0.001f);
+        var mover = bar.gameObject.AddComponent<DragMover>();
+        mover.Target = _window;
+        mover.Changed = () => { ClampWindow(); _savedPos = _window.anchoredPosition; };
+
+        var icon = Ui.Rect("Icon", bar);
+        var iconImg = icon.gameObject.AddComponent<Image>();
+        iconImg.color = GameStyle.Accent;
+        iconImg.raycastTarget = false;
+        icon.localRotation = Quaternion.Euler(0, 0, 45);
+        Ui.Layout(iconImg, prefW: 16 * k, prefH: 16 * k, minW: 16 * k, minH: 16 * k);
+
+        var title = Ui.Text(bar, "Suit AI", GameStyle.TitleSize * 0.85f, GameStyle.TextColor, TextAlignmentOptions.MidlineLeft, false, "Title");
+        title.characterSpacing = GameStyle.TitleSpacing;
+        Ui.Layout(title, minW: title.preferredWidth + 4);
+
+        _status = Ui.Text(bar, "", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft, false, "Status");
+        Ui.Layout(_status, flexW: 1);
+
+        var writes = Ui.Text(bar, "WRITES", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineRight, false, "WritesLabel");
+        Ui.Layout(writes, minW: writes.preferredWidth + 2);
+        _askBtn = Ui.Button(bar, "ASK", () => _ai.AutoApprove = false, size: GameStyle.SmallSize);
+        _askBtn.Layout.preferredWidth = 90 * k;
+        _askBtn.Layout.preferredHeight = GameStyle.TitleSize * 1.15f;
+        _autoBtn = Ui.Button(bar, "AUTO", () => _ai.AutoApprove = true, size: GameStyle.SmallSize);
+        _autoBtn.Layout.preferredWidth = 90 * k;
+        _autoBtn.Layout.preferredHeight = GameStyle.TitleSize * 1.15f;
+
+        float closeSize = GameStyle.TitleSize * 1.25f;
+        Button close = null;
+        if (GameStyle.CloseTemplate)
+        {
+            try
+            {
+                var go = Instantiate(GameStyle.CloseTemplate, bar, false);
+                go.name = "Close";
+                go.SetActive(true);
+                StripGameScripts(go);
+                close = go.GetComponent<Button>();
+                close.onClick = new Button.ButtonClickedEvent();
+                close.interactable = true;
+            }
+            catch (Exception e) { Log.Warn("Close button clone failed: " + e.Message); close = null; }
+        }
+        if (!close) close = Ui.Button(bar, "X", null).Button;
+        close.onClick.AddListener(Close);
+        Ui.Layout(close, minW: closeSize, minH: closeSize, prefW: closeSize, prefH: closeSize);
+    }
+
+    private void BuildToolbar(float k)
+    {
+        var bar = Ui.Rect("Toolbar", _window);
+        Ui.Row(bar, 10 * k);
+        float h = GameStyle.BodySize * 2.3f;
+        Ui.Layout(bar, minH: h, prefH: h, flexH: 0);
+
+        _sessionBtn = Ui.Button(bar, "", () => SetPopup(_popup == Popup.Sessions ? Popup.None : Popup.Sessions),
+            align: TextAlignmentOptions.MidlineLeft);
+        _sessionBtn.Layout.flexibleWidth = 1;
+        _sessionBtn.Layout.preferredHeight = h;
+
+        _newBtn = Ui.Button(bar, "+  New", () => { _ai.NewSession(); SetPopup(Popup.None); FocusInput(); }, Ui.Tone.Accent);
+        _newBtn.Layout.preferredWidth = 130 * k;
+        _newBtn.Layout.preferredHeight = h;
+
+        _modelBtn = Ui.Button(bar, "", () => SetPopup(_popup == Popup.Models ? Popup.None : Popup.Models), Ui.Tone.Blue);
+        _modelBtn.Layout.preferredWidth = 200 * k;
+        _modelBtn.Layout.preferredHeight = h;
+
+        _effortBtn = Ui.Button(bar, "", () => SetPopup(_popup == Popup.Effort ? Popup.None : Popup.Effort), Ui.Tone.Blue);
+        _effortBtn.Layout.preferredWidth = 200 * k;
+        _effortBtn.Layout.preferredHeight = h;
+    }
+
+    private void BuildUsage(float k)
+    {
+        var row = Ui.Rect("Usage", _window);
+        Ui.Row(row, 10 * k, expandHeight: false);
+        Ui.Layout(row, minH: GameStyle.SmallSize * 1.6f, prefH: GameStyle.SmallSize * 1.6f, flexH: 0);
+        UsageBar(row, "5-HOUR", k, out _fiveFill, out _fiveText);
+        var gap = Ui.Rect("Gap", row);
+        Ui.Layout(gap, prefW: 30 * k);
+        UsageBar(row, "7-DAY", k, out _sevenFill, out _sevenText);
+        var flex = Ui.Rect("Flex", row);
+        Ui.Layout(flex, flexW: 1);
+    }
+
+    private void UsageBar(RectTransform row, string label, float k, out Image fill, out TextMeshProUGUI text)
+    {
+        var l = Ui.Text(row, label, GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft, false, label);
+        Ui.Layout(l, minW: l.preferredWidth + 4);
+
+        var holder = Ui.Rect("BarHolder", row);
+        Ui.Layout(holder, prefW: 220 * k, minW: 120 * k, prefH: GameStyle.SmallSize * 1.6f);
+        var bg = Ui.Rect("BarBg", holder);
+        bg.anchorMin = new Vector2(0, 0.5f);
+        bg.anchorMax = new Vector2(1, 0.5f);
+        bg.sizeDelta = new Vector2(0, 10 * k);
+        Ui.Panel(bg, GameStyle.FieldSprite, Color.Lerp(GameStyle.FieldColor, Color.black, 0.3f));
+        var f = Ui.Rect("Fill", bg);
+        f.anchorMin = Vector2.zero;
+        f.anchorMax = new Vector2(0, 1);
+        f.offsetMin = f.offsetMax = Vector2.zero;
+        fill = Ui.Panel(f, GameStyle.FieldSprite, GameStyle.Good);
+
+        text = Ui.Text(row, "no data yet", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft, false, "UsageText");
+        Ui.Layout(text, prefW: 230 * k);
+    }
+
+    private void BuildBody(float k)
+    {
+        var body = Ui.Rect("Body", _window);
+        Ui.Layout(body, flexH: 1, minH: 120);
+        Ui.Panel(body, GameStyle.FieldSprite, Color.Lerp(GameStyle.FieldColor, Color.black, 0.25f));
+
+        var chatHost = Ui.Rect("Chat", body);
+        Ui.Stretch(chatHost, 8 * k, 8 * k, 8 * k, 8 * k);
+        _chatScroll = Ui.Scroll(chatHost, out _chatContent);
+        Ui.Column(_chatContent, 10 * k, new RectOffset((int)(10 * k), (int)(14 * k), (int)(8 * k), (int)(8 * k)));
+
+        _emptyHint = Ui.Text(_chatContent, "Suit AI online. Ask about your base, devices or IC code.\nEnter sends · Shift+Enter new line · Esc closes",
+            GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.Center, true, "Hint");
+
+        var listHost = Ui.Rect("List", body);
+        Ui.Stretch(listHost, 8 * k, 8 * k, 8 * k, 8 * k);
+        _listScroll = Ui.Scroll(listHost, out _listContent);
+        Ui.Column(_listContent, 8 * k, new RectOffset((int)(6 * k), (int)(14 * k), (int)(6 * k), (int)(6 * k)));
+        listHost.gameObject.SetActive(false);
+    }
+
+    private void BuildInput(float k)
+    {
+        var row = Ui.Rect("InputRow", _window);
+        Ui.Row(row, 12 * k);
+        float h = GameStyle.BodySize * 3.6f;
+        Ui.Layout(row, minH: h, prefH: h, flexH: 0);
+
+        _input = MakeInputField(row, true, "Ask the suit AI…");
+        Ui.Layout(_input, flexW: 1, minH: h, prefH: h);
+        _input.onValidateInput = (text, index, ch) =>
+        {
+            if ((ch == '\n' || ch == '\r') && !(Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)))
+            {
+                _sendRequested = true;
+                return '\0';
+            }
+            return ch;
+        };
+
+        _sendBtn = Ui.Button(row, "Send", () =>
+        {
+            if (_ai.Busy) _ai.Interrupt();
+            else SendInput();
+        }, Ui.Tone.Accent);
+        _sendBtn.Layout.preferredWidth = 150 * k;
+        _sendBtn.Layout.preferredHeight = h;
+    }
+
+    private TMP_InputField MakeInputField(Transform parent, bool multiLine, string placeholder)
+    {
+        TMP_InputField field = null;
+        if (GameStyle.InputTemplate)
+        {
+            try
+            {
+                var go = Instantiate(GameStyle.InputTemplate.gameObject, parent, false);
+                go.name = "Input";
+                go.SetActive(true);
+                StripGameScripts(go);
+                field = go.GetComponent<TMP_InputField>();
+                // Hide decoration such as the search icon; keep the field background and its text area.
+                foreach (var img in go.GetComponentsInChildren<Image>(true))
+                {
+                    if (img.gameObject == go) continue;
+                    if (field.textViewport && img.transform.IsChildOf(field.textViewport)) continue;
+                    img.enabled = false;
+                }
+                if (field.textViewport) Ui.Stretch(field.textViewport, 14 * _k, 14 * _k, 10 * _k, 10 * _k);
+            }
+            catch (Exception e)
+            {
+                Log.Warn("Input clone failed: " + e.Message);
+                field = null;
+            }
+        }
+        if (!field)
+        {
+            var go = TMP_DefaultControls.CreateInputField(new TMP_DefaultControls.Resources());
+            go.transform.SetParent(parent, false);
+            field = go.GetComponent<TMP_InputField>();
+            if (field.image)
+            {
+                field.image.sprite = GameStyle.FieldSprite;
+                field.image.type = Image.Type.Sliced;
+                field.image.color = GameStyle.FieldColor;
+            }
+        }
+
+        field.onSubmit = new TMP_InputField.SubmitEvent();
+        field.onEndEdit = new TMP_InputField.SubmitEvent();
+        field.onValueChanged = new TMP_InputField.OnChangeEvent();
+        field.onSelect = new TMP_InputField.SelectionEvent();
+        field.onDeselect = new TMP_InputField.SelectionEvent();
+        field.onSelect.AddListener(_ => KeyManager.SetInputState(InputStateKey, KeyInputState.Typing));
+        field.onDeselect.AddListener(_ => KeyManager.RemoveInputState(InputStateKey));
+        field.characterLimit = 0;
+        field.restoreOriginalTextOnEscape = false;
+        field.lineType = multiLine ? TMP_InputField.LineType.MultiLineNewline : TMP_InputField.LineType.SingleLine;
+        field.text = "";
+
+        if (field.textComponent)
+        {
+            if (GameStyle.Font) field.textComponent.font = GameStyle.Font;
+            field.textComponent.fontSize = GameStyle.BodySize;
+            field.textComponent.enableWordWrapping = multiLine;
+            field.textComponent.alignment = multiLine ? TextAlignmentOptions.TopLeft : TextAlignmentOptions.MidlineLeft;
+            field.textComponent.color = Color.white;
+        }
+        if (field.placeholder is TMP_Text ph)
+        {
+            ph.text = placeholder;
+            ph.fontSize = GameStyle.BodySize;
+            ph.alignment = multiLine ? TextAlignmentOptions.TopLeft : TextAlignmentOptions.MidlineLeft;
+            ph.enableWordWrapping = multiLine;
+        }
+        field.pointSize = GameStyle.BodySize;
+        return field;
+    }
+
+    private void BuildResizeHandle(float k)
+    {
+        var handle = Ui.Rect("Resize", _window);
+        var le = handle.gameObject.AddComponent<LayoutElement>();
+        le.ignoreLayout = true;
+        handle.anchorMin = handle.anchorMax = new Vector2(1, 0);
+        handle.pivot = new Vector2(1, 0);
+        handle.sizeDelta = new Vector2(22 * k, 22 * k);
+        handle.anchoredPosition = new Vector2(-4, 4);
+        var img = handle.gameObject.AddComponent<Image>();
+        img.color = new Color(1, 1, 1, 0.12f);
+        var r = handle.gameObject.AddComponent<DragResizer>();
+        r.Target = _window;
+        r.Changed = () => { ClampWindow(); _savedSize = _window.sizeDelta; };
+    }
+
+    private void BuildHud(RectTransform canvasRt)
+    {
+        _hud = Ui.Rect("SuitAI Hud", canvasRt);
+        _hud.anchorMin = _hud.anchorMax = new Vector2(0.5f, 1f);
+        _hud.pivot = new Vector2(0.5f, 1f);
+        _hud.anchoredPosition = new Vector2(0, -16);
+        Ui.Panel(_hud, GameStyle.PanelSprite, GameStyle.PanelColor, GameStyle.PanelType, GameStyle.PanelPpu).raycastTarget = false;
+        Ui.Row(_hud, 0, new RectOffset(18, 18, 8, 8), TextAnchor.MiddleCenter, false);
+        var fit = _hud.gameObject.AddComponent<ContentSizeFitter>();
+        fit.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+        fit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        _hudText = Ui.Text(_hud, "", GameStyle.SmallSize, GameStyle.TextColor, TextAlignmentOptions.Center, false, "HudText");
+        _hud.gameObject.SetActive(false);
+    }
+
+    private static void StripGameScripts(GameObject go)
+    {
+        foreach (var mb in go.GetComponentsInChildren<MonoBehaviour>(true))
+        {
+            if (mb && mb.GetType().Assembly.GetName().Name == "Assembly-CSharp")
+                DestroyImmediate(mb);
+        }
+    }
+
+    // ---------- refresh ----------
+
+    private void RefreshChrome()
+    {
+        string color = _ai.PendingApprovals > 0 ? "#FFA040" : _ai.Busy ? "#6FC3FF" : "#7DDC7D";
+        var model = string.IsNullOrEmpty(_ai.LastModelName) ? "" : $"    <color=#7A8290>{_ai.LastModelName}</color>";
+        _status.text = $"<color={color}>{Dot}</color>  {_ai.Status.ToUpperInvariant()}{model}" + (_ai.Banner == null ? "" : $"    <color=#FFA040>{_ai.Banner}</color>");
+
+        var name = _ai.Active?.Name ?? "No session";
+        if (name.Length > 48) name = name.Substring(0, 47) + "…";
+        _sessionBtn.SetText($"{Ui.Escape(name)}  <color=#9AA3B2>{Down}</color>");
+        _sessionBtn.SetTone(_popup == Popup.Sessions ? Ui.Tone.Selected : Ui.Tone.Normal);
+
+        var alias = _ai.Active?.Model ?? SuitAiConfig.DefaultModel.Value;
+        _modelBtn.SetText($"{SuitAiController.LabelFor(alias)}  {Down}");
+        _modelBtn.SetInteractable(!_ai.Busy);
+        var effort = _ai.Active != null ? _ai.Active.Effort : SuitAiConfig.DefaultEffort.Value;
+        _effortBtn.SetText($"{SuitAiController.EffortLabel(effort)}  {Down}");
+        _effortBtn.SetInteractable(!_ai.Busy);
+        _newBtn.SetInteractable(!_ai.Busy);
+
+        bool auto = _ai.AutoApprove;
+        _askBtn.SetTone(auto ? Ui.Tone.Normal : Ui.Tone.Blue);
+        _autoBtn.SetTone(auto ? Ui.Tone.Accent : Ui.Tone.Normal);
+
+        _sendBtn.SetText(_ai.Busy ? "Stop" : "Send");
+        _sendBtn.SetTone(_ai.Busy ? Ui.Tone.Danger : Ui.Tone.Accent);
+
+        SetUsage(_fiveFill, _fiveText, _ai.FiveHour, false);
+        SetUsage(_sevenFill, _sevenText, _ai.SevenDay, true);
+    }
+
+    private static void SetUsage(Image fill, TextMeshProUGUI text, UsageWindow w, bool weekly)
+    {
+        if (w == null)
+        {
+            fill.rectTransform.anchorMax = new Vector2(0, 1);
+            text.text = "no data yet";
+            return;
+        }
+        var reset = DateTimeOffset.FromUnixTimeSeconds(w.ResetsAt).ToLocalTime();
+        bool expired = w.ResetsAt > 0 && reset < DateTimeOffset.Now;
+        float u = expired ? 0f : Mathf.Clamp01(w.Utilization);
+        fill.rectTransform.anchorMax = new Vector2(u, 1);
+        fill.color = u < 0.6f ? GameStyle.Good : u < 0.85f ? GameStyle.Accent : GameStyle.Danger;
+        text.text = expired ? "reset" : $"{Mathf.RoundToInt(u * 100f)}%  ·  resets {(weekly ? reset.ToString("ddd h:mm tt", CultureInfo.InvariantCulture) : reset.ToString("h:mm tt", CultureInfo.InvariantCulture))}";
+    }
+
+    private void UpdateHud()
+    {
+        string text = null;
+        var key = SuitAiConfig.Hotkey.Value.ToString();
+        if (!_open)
+        {
+            if (_ai.PendingApprovals > 0) text = $"<color=#FFA040>{Dot}</color>  Suit AI  ·  approval needed  ·  {key}";
+            else if (_ai.Busy) text = $"<color=#6FC3FF>{Dot}</color>  Suit AI  ·  working…";
+            else if (_unseenReply) text = $"<color=#7DDC7D>{Dot}</color>  Suit AI  ·  reply ready  ·  {key}";
+        }
+        bool show = text != null && InGame();
+        if (_hud.gameObject.activeSelf != show) _hud.gameObject.SetActive(show);
+        if (show && _hudText.text != text) _hudText.text = text;
+    }
+
+    private void SetPopup(Popup p)
+    {
+        _popup = p;
+        _renaming = null;
+        _confirmDelete = null;
+        if (!_built) return;
+        _chatScroll.gameObject.SetActive(p == Popup.None);
+        _listScroll.gameObject.SetActive(p != Popup.None);
+        if (p == Popup.None) { _dirty = true; _forceScroll = true; }
+        else _listDirty = true;
+    }
+
+    private void FocusInput()
+    {
+        if (!_input) return;
+        try
+        {
+            EventSystem.current?.SetSelectedGameObject(_input.gameObject);
+            _input.ActivateInputField();
+        }
+        catch { }
+    }
+
+    private void SendInput()
+    {
+        if (_ai.Busy || _input == null) return;
+        var text = _input.text;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        _input.text = "";
+        _ai.Send(text);
+        SetPopup(Popup.None);
+        _forceScroll = true;
+        _dirty = true;
+        FocusInput();
+    }
+
+    private void ClampWindow()
+    {
+        var parent = _window.parent as RectTransform;
+        if (!parent) return;
+        var half = parent.rect.size / 2f;
+        var size = _window.sizeDelta;
+        size.x = Mathf.Min(size.x, parent.rect.width);
+        size.y = Mathf.Min(size.y, parent.rect.height);
+        _window.sizeDelta = size;
+        var p = _window.anchoredPosition;
+        p.x = Mathf.Clamp(p.x, -half.x, half.x - size.x);
+        p.y = Mathf.Clamp(p.y, -half.y + size.y, half.y);
+        _window.anchoredPosition = p;
+    }
+
+    private void ScrollToBottom()
+    {
+        _forceScroll = false;
+        Canvas.ForceUpdateCanvases();
+        _chatScroll.verticalNormalizedPosition = 0f;
+    }
+
+    // ---------- chat ----------
+
+    private void SyncChat()
+    {
+        var s = _ai.Active;
+        if (s != _viewSession)
+        {
+            foreach (var v in _views.Values) if (v.Root) Destroy(v.Root);
+            _views.Clear();
+            _viewSession = s;
+        }
+        var log = s?.Log;
+        _emptyHint.gameObject.SetActive(log == null || log.Count == 0);
+        if (log == null) return;
+
+        foreach (var e in log)
+        {
+            if (!_views.TryGetValue(e, out var v))
+            {
+                v = CreateView(e);
+                _views[e] = v;
+            }
+            if (v.Version != e.Version)
+            {
+                v.Version = e.Version;
+                v.Text.text = Format(e);
+            }
+            if (v.Buttons) v.Buttons.SetActive(e.Approval != null && !e.Approval.Resolved);
+        }
+    }
+
+    private EntryView CreateView(ChatEntry e)
+    {
+        float k = _k;
+        var v = new EntryView();
+        switch (e.Kind)
+        {
+            case EntryKind.User:
+            {
+                var row = Ui.Rect("User", _chatContent);
+                Ui.Row(row, 0, new RectOffset((int)(140 * k), 0, 0, 0), TextAnchor.UpperRight, false);
+                var bubble = Ui.Rect("Bubble", row);
+                Ui.Panel(bubble, GameStyle.ButtonSprite, Color.Lerp(GameStyle.AccentBlue, GameStyle.ButtonColor, 0.35f), GameStyle.ButtonType, GameStyle.ButtonPpu);
+                Ui.Column(bubble, 0, new RectOffset((int)(16 * k), (int)(16 * k), (int)(10 * k), (int)(10 * k)));
+                Ui.Layout(bubble, flexW: 1);
+                v.Text = Ui.Text(bubble, "", GameStyle.BodySize, Color.white);
+                v.Root = row.gameObject;
+                break;
+            }
+            case EntryKind.Approval:
+            {
+                var card = Ui.Rect("Approval", _chatContent);
+                Ui.Panel(card, GameStyle.FieldSprite, Color.Lerp(GameStyle.Accent, Color.black, 0.72f));
+                Ui.Column(card, 10 * k, new RectOffset((int)(16 * k), (int)(16 * k), (int)(12 * k), (int)(12 * k)));
+                v.Text = Ui.Text(card, "", GameStyle.SmallSize, new Color(1f, 0.87f, 0.7f));
+                var buttons = Ui.Rect("Buttons", card);
+                Ui.Row(buttons, 10 * k);
+                float h = GameStyle.BodySize * 2f;
+                Ui.Layout(buttons, minH: h, prefH: h);
+                var entry = e;
+                var a = Ui.Button(buttons, "Approve", () => _ai.Resolve(entry, true), Ui.Tone.Accent);
+                a.Layout.preferredWidth = 160 * k;
+                var d = Ui.Button(buttons, "Deny", () => _ai.Resolve(entry, false), Ui.Tone.Danger);
+                d.Layout.preferredWidth = 130 * k;
+                var auto = Ui.Button(buttons, "Approve + set Auto", () => { _ai.AutoApprove = true; _ai.Resolve(entry, true); });
+                auto.Layout.preferredWidth = 260 * k;
+                var flex = Ui.Rect("Flex", buttons);
+                Ui.Layout(flex, flexW: 1);
+                v.Buttons = buttons.gameObject;
+                v.Root = card.gameObject;
+                break;
+            }
+            default:
+            {
+                Color color; float size = GameStyle.SmallSize;
+                var align = TextAlignmentOptions.TopLeft;
+                switch (e.Kind)
+                {
+                    case EntryKind.Assistant: color = GameStyle.TextColor; size = GameStyle.BodySize; break;
+                    case EntryKind.Tool: color = new Color(0.45f, 0.72f, 0.95f); break;
+                    case EntryKind.Error: color = new Color(1f, 0.52f, 0.47f); break;
+                    default: color = GameStyle.DimColor; align = TextAlignmentOptions.Top; break;
+                }
+                v.Text = Ui.Text(_chatContent, "", size, color, align);
+                if (e.Kind == EntryKind.System) v.Text.fontStyle = FontStyles.Italic;
+                v.Root = v.Text.gameObject;
+                break;
+            }
+        }
+        v.Root.transform.SetAsLastSibling();
+        return v;
+    }
+
+    private static string Format(ChatEntry e) => e.Kind switch
+    {
+        EntryKind.Assistant => Markdown(e.Text),
+        EntryKind.Tool => "› " + Ui.Escape(e.Text),
+        _ => Ui.Escape(e.Text),
+    };
+
+    // ---------- sessions / models list ----------
+
+    private void RebuildList()
+    {
+        foreach (Transform c in _listContent) Destroy(c.gameObject);
+        float k = _k;
+        float h = GameStyle.BodySize * 2.4f;
+
+        if (_popup == Popup.Effort)
+        {
+            Ui.Text(_listContent, "Thinking effort for this session. Higher thinks longer and uses more of your limits.", GameStyle.SmallSize, GameStyle.DimColor);
+            var cur = _ai.Active != null ? _ai.Active.Effort : SuitAiConfig.DefaultEffort.Value;
+            if (string.IsNullOrEmpty(cur)) cur = null;
+            foreach (var opt in new string[] { null }.Concat(SuitAiController.Efforts))
+            {
+                var value = opt;
+                var label = SuitAiController.EffortLabel(value) + (value == null ? "   <color=#8A93A3>Claude Code default</color>" : "");
+                var b = Ui.Button(_listContent, label, () =>
+                {
+                    _ai.SetEffort(value);
+                    SuitAiConfig.DefaultEffort.Value = value ?? "";
+                    SetPopup(Popup.None);
+                    FocusInput();
+                }, value == cur ? Ui.Tone.Blue : Ui.Tone.Normal, align: TextAlignmentOptions.MidlineLeft);
+                b.Layout.preferredHeight = h;
+            }
+            return;
+        }
+
+        if (_popup == Popup.Models)
+        {
+            Ui.Text(_listContent, "Model for this session. Changing it keeps the conversation.", GameStyle.SmallSize, GameStyle.DimColor);
+            var current = _ai.Active?.Model ?? SuitAiConfig.DefaultModel.Value;
+            foreach (var m in SuitAiController.Models)
+            {
+                var alias = m.Alias;
+                var b = Ui.Button(_listContent, $"{m.Label}   <color=#8A93A3>{m.Alias}</color>", () =>
+                {
+                    _ai.SetModel(alias);
+                    SuitAiConfig.DefaultModel.Value = alias;
+                    SetPopup(Popup.None);
+                    FocusInput();
+                }, alias == current ? Ui.Tone.Blue : Ui.Tone.Normal, align: TextAlignmentOptions.MidlineLeft);
+                b.Layout.preferredHeight = h;
+            }
+            return;
+        }
+
+        foreach (var s in _ai.Sessions.ToList())
+        {
+            var session = s;
+            var row = Ui.Rect("Session", _listContent);
+            Ui.Row(row, 8 * k);
+            Ui.Layout(row, minH: h * 1.15f, prefH: h * 1.15f, flexH: 0);
+
+            if (_renaming == s)
+            {
+                var field = MakeInputField(row, false, "Session name");
+                field.text = s.Name;
+                Ui.Layout(field, flexW: 1, prefH: h);
+                field.onSubmit.AddListener(t => { _ai.Rename(session, t); _renaming = null; _listDirty = true; });
+                var save = Ui.Button(row, "Save", () => { _ai.Rename(session, field.text); _renaming = null; _listDirty = true; }, Ui.Tone.Accent);
+                save.Layout.preferredWidth = 110 * k;
+                var cancel = Ui.Button(row, "Cancel", () => { _renaming = null; _listDirty = true; });
+                cancel.Layout.preferredWidth = 110 * k;
+                EventSystem.current?.SetSelectedGameObject(field.gameObject);
+                field.ActivateInputField();
+            }
+            else if (_confirmDelete == s)
+            {
+                var t = Ui.Text(row, $"Delete \"{Ui.Escape(s.Name)}\" and its Claude transcript?", GameStyle.SmallSize, new Color(1f, 0.8f, 0.75f), TextAlignmentOptions.MidlineLeft);
+                Ui.Layout(t, flexW: 1);
+                var del = Ui.Button(row, "Delete", () => { _ai.Delete(session); _confirmDelete = null; _listDirty = true; _dirty = true; }, Ui.Tone.Danger);
+                del.Layout.preferredWidth = 120 * k;
+                var cancel = Ui.Button(row, "Cancel", () => { _confirmDelete = null; _listDirty = true; });
+                cancel.Layout.preferredWidth = 110 * k;
+            }
+            else
+            {
+                var label = $"{Ui.Escape(s.Name)}\n<size=75%><color=#8A93A3>{SuitAiController.LabelFor(s.Model)}  ·  {s.LastUsed.ToString("MMM d h:mm tt", CultureInfo.InvariantCulture)}</color></size>";
+                var main = Ui.Button(row, label, () =>
+                {
+                    _ai.Select(session);
+                    SetPopup(Popup.None);
+                    FocusInput();
+                }, s == _ai.Active ? Ui.Tone.Selected : Ui.Tone.Normal, align: TextAlignmentOptions.MidlineLeft);
+                main.Label.enableWordWrapping = false;
+                main.Label.overflowMode = TextOverflowModes.Ellipsis;
+                main.Layout.flexibleWidth = 1;
+                var rename = Ui.Button(row, "Rename", () => { _renaming = session; _confirmDelete = null; _listDirty = true; });
+                rename.Layout.preferredWidth = 120 * k;
+                var delete = Ui.Button(row, "Delete", () => { _confirmDelete = session; _renaming = null; _listDirty = true; });
+                delete.Layout.preferredWidth = 110 * k;
+            }
+        }
+        if (!_ai.HasSessions)
+            Ui.Text(_listContent, "No sessions yet. Use + New or just start typing.", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.Center);
+    }
+
+    // ---------- markdown → TMP rich text ----------
+
+    private static readonly Regex Heading = new Regex(@"^\s*(#{1,6})\s+(.*)$");
+    private static readonly Regex Bullet = new Regex(@"^(\s*)[-*+]\s+");
+    private static readonly Regex Bold = new Regex(@"\*\*(.+?)\*\*");
+    private static readonly Regex Code = new Regex(@"`([^`]+)`");
+
+    private static string Markdown(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        var sb = new StringBuilder();
+        bool inCode = false;
+        foreach (var raw in text.Replace("\r", "").Split('\n'))
+        {
+            if (raw.TrimStart().StartsWith("```")) { inCode = !inCode; continue; }
+            var line = Ui.Escape(raw);
+            if (inCode) { sb.Append("<color=#9FD3FF>").Append(line).Append("</color>\n"); continue; }
+            var h = Heading.Match(line);
+            if (h.Success) { sb.Append("<b><color=#FF8A3D>").Append(Inline(h.Groups[2].Value)).Append("</color></b>\n"); continue; }
+            var b = Bullet.Match(line);
+            if (b.Success)
+            {
+                var indent = 1 + b.Groups[1].Value.Length / 2;
+                line = $"<indent={indent}em><space=-0.8em>•<space=0.4em>" + line.Substring(b.Length) + "</indent>";
+            }
+            sb.Append(Inline(line)).Append('\n');
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    private static string Inline(string s)
+    {
+        s = Code.Replace(s, "<color=#9FD3FF>$1</color>");
+        return Bold.Replace(s, "<b>$1</b>");
+    }
+}

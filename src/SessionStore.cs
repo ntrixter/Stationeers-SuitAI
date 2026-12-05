@@ -1,0 +1,169 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Newtonsoft.Json;
+
+namespace SuitAI;
+
+public enum EntryKind { User, Assistant, Tool, Error, System, Approval }
+
+public sealed class ChatEntry
+{
+    public EntryKind Kind;
+    public string Text;
+
+    [JsonIgnore] public PendingApproval Approval;
+    [JsonIgnore] public int Version;
+    [JsonIgnore] public string RenderCache;
+    [JsonIgnore] public int RenderVersion = -1;
+
+    public void Append(string s) { Text += s; Version++; }
+}
+
+public sealed class PendingApproval
+{
+    public string RequestId;
+    public string ToolName;
+    public Newtonsoft.Json.Linq.JObject Input;
+    public string Detail;
+    public bool Resolved;
+}
+
+public sealed class SessionInfo
+{
+    public string Id;
+    public string Name;
+    public string Model;
+    /// <summary>Thinking effort passed as --effort; null = Claude Code's default.</summary>
+    public string Effort;
+    public DateTime Created;
+    public DateTime LastUsed;
+    public bool Named;
+
+    [JsonIgnore] public List<ChatEntry> Log;
+}
+
+public sealed class UsageWindow
+{
+    public float Utilization;
+    public long ResetsAt;
+}
+
+public sealed class StoreIndex
+{
+    public List<SessionInfo> Sessions = new List<SessionInfo>();
+    public string ActiveId;
+    public UsageWindow FiveHour;
+    public UsageWindow SevenDay;
+}
+
+public sealed class SessionStore
+{
+    private readonly string _dir;
+    private readonly string _indexPath;
+    public StoreIndex Index { get; private set; } = new StoreIndex();
+
+    public SessionStore(string dataDir)
+    {
+        _dir = Path.Combine(dataDir, "sessions");
+        Directory.CreateDirectory(_dir);
+        _indexPath = Path.Combine(dataDir, "sessions.json");
+        try
+        {
+            if (File.Exists(_indexPath))
+                Index = JsonConvert.DeserializeObject<StoreIndex>(File.ReadAllText(_indexPath)) ?? new StoreIndex();
+        }
+        catch (Exception e) { Log.Error("Could not read sessions.json", e); }
+    }
+
+    public IEnumerable<SessionInfo> Ordered => Index.Sessions.OrderByDescending(s => s.LastUsed);
+
+    public SessionInfo Find(string id) => Index.Sessions.FirstOrDefault(s => s.Id == id);
+
+    public SessionInfo Create(string model, string effort = null)
+    {
+        var s = new SessionInfo
+        {
+            Id = Guid.NewGuid().ToString(),
+            Name = "New session",
+            Model = model,
+            Effort = effort,
+            Created = DateTime.Now,
+            LastUsed = DateTime.Now,
+            Log = new List<ChatEntry>()
+        };
+        Index.Sessions.Add(s);
+        Save();
+        return s;
+    }
+
+    public void LoadLog(SessionInfo s)
+    {
+        if (s.Log != null) return;
+        var path = LogPath(s.Id);
+        try
+        {
+            s.Log = File.Exists(path)
+                ? JsonConvert.DeserializeObject<List<ChatEntry>>(File.ReadAllText(path)) ?? new List<ChatEntry>()
+                : new List<ChatEntry>();
+        }
+        catch (Exception e)
+        {
+            Log.Error("Could not read session log " + s.Id, e);
+            s.Log = new List<ChatEntry>();
+        }
+    }
+
+    public void SaveLog(SessionInfo s)
+    {
+        if (s?.Log == null) return;
+        try
+        {
+            var persisted = s.Log.Where(e => e.Kind != EntryKind.Approval || e.Approval == null || e.Approval.Resolved).ToList();
+            File.WriteAllText(LogPath(s.Id), JsonConvert.SerializeObject(persisted));
+        }
+        catch (Exception e) { Log.Error("Could not save session log", e); }
+    }
+
+    public void Save()
+    {
+        try { File.WriteAllText(_indexPath, JsonConvert.SerializeObject(Index, Formatting.Indented)); }
+        catch (Exception e) { Log.Error("Could not save sessions.json", e); }
+    }
+
+    /// <summary>Removes the session from the list, its panel log, and Claude Code's transcript for it.</summary>
+    public void Delete(SessionInfo s, string workingDirectory)
+    {
+        Index.Sessions.Remove(s);
+        if (Index.ActiveId == s.Id) Index.ActiveId = null;
+        Save();
+        TryDelete(LogPath(s.Id));
+        var projectDir = TranscriptDir(workingDirectory);
+        TryDelete(Path.Combine(projectDir, s.Id + ".jsonl"));
+        var sideDir = Path.Combine(projectDir, s.Id);
+        try { if (Directory.Exists(sideDir)) Directory.Delete(sideDir, true); }
+        catch (Exception e) { Log.Warn("Could not delete " + sideDir + ": " + e.Message); }
+    }
+
+    public static string TranscriptDir(string workingDirectory)
+    {
+        var configDir = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+        if (string.IsNullOrWhiteSpace(configDir))
+            configDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+        var encoded = Regex.Replace(Path.GetFullPath(workingDirectory).TrimEnd('\\', '/'), "[^A-Za-z0-9]", "-");
+        return Path.Combine(configDir, "projects", encoded);
+    }
+
+    public static bool TranscriptExists(string workingDirectory, string id) =>
+        File.Exists(Path.Combine(TranscriptDir(workingDirectory), id + ".jsonl"));
+
+    private string LogPath(string id) => Path.Combine(_dir, id + ".json");
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (Exception e) { Log.Warn("Could not delete " + path + ": " + e.Message); }
+    }
+}
