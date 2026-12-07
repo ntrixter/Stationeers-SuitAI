@@ -92,7 +92,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private void PickBackend()
     {
         bool client = false;
-        try { client = SuitAiNet.IsClient && InGame(); }
+        // Wait until this player's character exists, so nothing is sent while joining.
+        try { client = SuitAiNet.IsClient && InGame() && Assets.Scripts.Objects.Entities.Human.LocalHuman != null; }
         catch { }
 
         if (client && _remote == null)

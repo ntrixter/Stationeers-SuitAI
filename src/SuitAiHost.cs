@@ -58,7 +58,8 @@ internal static class SuitAiHost
 
         if (now < _nextSend) return;
         _nextSend = now + 0.15f;
-        foreach (var p in Players.Values) Push(p);
+        foreach (var p in Players.Values)
+            if (NetworkBase.Clients.Any(c => c.connectionId == p.Connection && c.state == ClientState.Ready)) Push(p);
     }
 
     public static void Shutdown()
@@ -68,10 +69,26 @@ internal static class SuitAiHost
         SuitAiNet.Clear();
     }
 
-    private static void Handle(long connection, JObject o)
+    private static void Handle(long _, JObject o)
     {
-        var p = GetPlayer(connection);
-        if (p == null) return;
+        // The sender is identified by the client id in the payload (see SuitAiNet.SendToHost).
+        if (!ulong.TryParse((string)o["cid"], out var clientId))
+        {
+            Log.Warn("Suit AI message without a client id ignored.");
+            return;
+        }
+        var client = NetworkBase.Clients.FirstOrDefault(c => c.ClientId == clientId);
+        if (client == null)
+        {
+            Log.Warn($"Suit AI message from unknown client {clientId} ignored.");
+            return;
+        }
+        var p = GetPlayer(client.connectionId);
+        if (p == null)
+        {
+            Log.Info($"Suit AI message from {client.name} ignored: still joining ({client.state}).");
+            return;
+        }
         var ai = p.Ai;
         switch ((string)o["op"])
         {
@@ -105,7 +122,8 @@ internal static class SuitAiHost
     {
         if (Players.TryGetValue(connection, out var p)) return p;
         var client = NetworkBase.Clients.FirstOrDefault(c => c.connectionId == connection);
-        if (client == null) return null;
+        // Ignore players who are still joining; they say hello again once in the world.
+        if (client == null || client.state != ClientState.Ready) return null;
 
         var dir = Path.Combine(SuitAiConfig.DataDir, "players", client.ClientId.ToString());
         Directory.CreateDirectory(dir);

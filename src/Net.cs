@@ -102,7 +102,15 @@ internal static class SuitAiNet
         lock (Lock) Partial.Clear();
     }
 
-    public static void SendToHost(JObject payload) => Send(payload, null);
+    /// <summary>
+    /// The game passes its own host id, not the sender's, when it delivers a client's message,
+    /// so every client payload carries the sender's client id ("cid").
+    /// </summary>
+    public static void SendToHost(JObject payload)
+    {
+        payload["cid"] = NetworkManager.LocalClientId.ToString();
+        Send(payload, null);
+    }
 
     public static void SendToClient(long connectionId, JObject payload) => Send(payload, connectionId);
 

@@ -252,7 +252,7 @@ public sealed class SuitAiController : ISuitAi
             "--include-partial-messages",
             "--model", Active.Model,
             "--permission-prompt-tool", "stdio",
-            "--tools", "Read,Glob,Grep,Edit,Write,Bash",
+            "--tools", "Read,Glob,Grep,Edit,Write,Bash,WebSearch,WebFetch",
             "--settings", settings,
             "--append-system-prompt-file", prompt,
         };
@@ -331,7 +331,7 @@ public sealed class SuitAiController : ISuitAi
         {
             ["permissions"] = new JObject
             {
-                ["allow"] = new JArray("mcp__stationeers", "Read", "Glob", "Grep"),
+                ["allow"] = new JArray("mcp__stationeers", "Read", "Glob", "Grep", "WebSearch", "WebFetch"),
                 ["ask"] = new JArray(WriteTools.Append("Bash").Cast<object>().ToArray()),
             }
         };
@@ -344,7 +344,7 @@ public sealed class SuitAiController : ISuitAi
     {
         // The file is user-editable. It is only rewritten while it still carries a default marker
         // from an older version; delete the first line to keep your own edits.
-        const string marker = "<!-- suit-ai default prompt v4 -->";
+        const string marker = "<!-- suit-ai default prompt v5 -->";
         var path = Path.Combine(SuitAiConfig.DataDir, "suit-ai-prompt.md");
         var existing = File.Exists(path) ? File.ReadAllText(path) : null;
         bool isOldDefault = existing != null && existing.StartsWith("<!-- suit-ai default prompt") && !existing.StartsWith(marker);
@@ -364,6 +364,11 @@ How to answer:
 Accuracy:
 - Read live values with the stationeers tools before quoting them. Never guess a value.
 - If you do not know or cannot check, say so in one sentence.
+
+Web:
+- When the game tools and local notes do not answer a question about Stationeers (recipes, mechanics, IC10 instructions, device behaviour), use WebSearch, then WebFetch to read the best result, such as the Stationeers wiki, Steam guides or Reddit.
+- Game versions change things. Prefer recent sources, and trust live game values over web pages.
+- Keep the answer short. Name the source site in a few words only if it matters.
 
 Changes to the game:
 - Game writes (write_logic, write_logic_many, write_memory, set_ic_source, control_ic_execution) and file edits are shown to the player as an Approve/Deny prompt in the panel, or auto-approved if the player chose Auto. That prompt is the confirmation: call the tool when the change is needed instead of asking in text first.

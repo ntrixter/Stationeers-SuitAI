@@ -30,7 +30,7 @@ internal sealed class RemoteSuitAi : ISuitAi
     public UsageWindow SevenDay { get; private set; }
 
     public string Banner => _connected ? "HOST PC"
-        : Time.realtimeSinceStartup - _started > 10f ? "HOST HAS NO SUIT AI" : "CONNECTING";
+        : Time.realtimeSinceStartup - _started > 30f ? "HOST HAS NO SUIT AI" : "CONNECTING";
 
     public bool AutoApprove
     {
@@ -51,7 +51,7 @@ internal sealed class RemoteSuitAi : ISuitAi
     public void Update()
     {
         // A host without the mod cannot decode the message, so stop asking after a few tries.
-        if (!_connected && Time.realtimeSinceStartup >= _nextHello && Time.realtimeSinceStartup - _started < 10f)
+        if (!_connected && Time.realtimeSinceStartup >= _nextHello && Time.realtimeSinceStartup - _started < 30f)
         {
             _nextHello = Time.realtimeSinceStartup + 3f;
             SuitAiNet.SendToHost(new JObject { ["op"] = "hello", ["v"] = 1, ["auto"] = SuitAiConfig.AutoApprove });
