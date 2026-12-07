@@ -553,6 +553,16 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             field.textComponent.enableWordWrapping = multiLine;
             field.textComponent.alignment = multiLine ? TextAlignmentOptions.TopLeft : TextAlignmentOptions.MidlineLeft;
             field.textComponent.color = Color.white;
+            if (multiLine)
+            {
+                // Lines past the box must still be laid out (not truncated) so the field can scroll to the caret;
+                // the viewport mask hides them.
+                Log.Info($"Input text overflow was {field.textComponent.overflowMode}, viewport mask {(field.textViewport && field.textViewport.GetComponent<RectMask2D>() ? "yes" : "no")}.");
+                field.textComponent.overflowMode = TextOverflowModes.Overflow;
+                if (field.textViewport && !field.textViewport.GetComponent<RectMask2D>())
+                    field.textViewport.gameObject.AddComponent<RectMask2D>();
+                field.scrollSensitivity = 10f;
+            }
         }
         if (field.placeholder is TMP_Text ph)
         {
