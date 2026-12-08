@@ -52,6 +52,7 @@ public static class SuitAiConfig
     public static ConfigEntry<string> DefaultEffort;
     public static ConfigEntry<string> WriteApproval;
     public static ConfigEntry<float> UiScale;
+    public static ConfigEntry<bool> ShowSteps;
     public static ConfigEntry<string> FontName;
 
     public static string DataDir { get; private set; }
@@ -73,6 +74,7 @@ public static class SuitAiConfig
             new ConfigDescription("Ask = Approve/Deny prompt for writes. Auto = approve writes automatically.",
                 new AcceptableValueList<string>("Ask", "Auto")));
         UiScale = File.Bind("Appearance", "UiScale", 1f, "Panel scale.");
+        ShowSteps = File.Bind("Appearance", "ShowSteps", true, "Show Claude's tool steps (the blue lines) in the chat.");
         FontName = File.Bind("Appearance", "FontName", "",
             "Name of a game font to use for the panel. Empty = auto. Available names are logged at startup.");
 

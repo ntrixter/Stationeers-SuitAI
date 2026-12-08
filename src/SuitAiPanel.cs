@@ -39,7 +39,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private RectTransform _window;
     private CanvasGroup _group;
     private TextMeshProUGUI _status;
-    private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _askBtn, _autoBtn, _sendBtn;
+    private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _askBtn, _autoBtn, _sendBtn, _stepsBtn;
     private ScrollRect _chatScroll, _listScroll;
     private RectTransform _chatContent, _listContent;
     private TextMeshProUGUI _emptyHint;
@@ -355,6 +355,17 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _status = Ui.Text(bar, "", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft, false, "Status");
         Ui.Layout(_status, flexW: 1);
 
+        _stepsBtn = Ui.Button(bar, "STEPS", () =>
+        {
+            SuitAiConfig.ShowSteps.Value = !SuitAiConfig.ShowSteps.Value;
+            _dirty = true;
+            _forceScroll = true;
+        }, size: GameStyle.SmallSize);
+        _stepsBtn.Layout.preferredWidth = 110 * k;
+        _stepsBtn.Layout.preferredHeight = GameStyle.TitleSize * 1.15f;
+        var gap = Ui.Rect("Gap", bar);
+        Ui.Layout(gap, minW: 12 * k, prefW: 12 * k);
+
         var writes = Ui.Text(bar, "WRITES", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineRight, false, "WritesLabel");
         Ui.Layout(writes, minW: writes.preferredWidth + 2);
         _askBtn = Ui.Button(bar, "ASK", () => _ai.AutoApprove = false, size: GameStyle.SmallSize);
@@ -639,6 +650,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         bool auto = _ai.AutoApprove;
         _askBtn.SetTone(auto ? Ui.Tone.Normal : Ui.Tone.Blue);
         _autoBtn.SetTone(auto ? Ui.Tone.Accent : Ui.Tone.Normal);
+        _stepsBtn.SetTone(SuitAiConfig.ShowSteps.Value ? Ui.Tone.Blue : Ui.Tone.Normal);
 
         _sendBtn.SetText(_ai.Busy ? "Stop" : "Send");
         _sendBtn.SetTone(_ai.Busy ? Ui.Tone.Danger : Ui.Tone.Accent);
@@ -751,6 +763,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _emptyHint.gameObject.SetActive(log == null || log.Count == 0);
         if (log == null) return;
 
+        bool showSteps = SuitAiConfig.ShowSteps.Value;
         foreach (var e in log)
         {
             if (!_views.TryGetValue(e, out var v))
@@ -764,6 +777,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
                 v.Text.text = Format(e);
             }
             if (v.Buttons) v.Buttons.SetActive(e.Approval != null && !e.Approval.Resolved);
+            bool show = e.Kind != EntryKind.Tool || showSteps;
+            if (v.Root.activeSelf != show) v.Root.SetActive(show);
         }
     }
 
@@ -819,6 +834,26 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
                     case EntryKind.Error: color = new Color(1f, 0.52f, 0.47f); break;
                     default: color = GameStyle.DimColor; align = TextAlignmentOptions.Top; break;
                 }
+                if (e.Kind == EntryKind.Assistant || e.Kind == EntryKind.Error)
+                {
+                    // Text plus a small Copy button that puts the entry's plain text on the clipboard.
+                    var box = Ui.Rect("Reply", _chatContent);
+                    Ui.Column(box, 4 * k);
+                    v.Text = Ui.Text(box, "", size, color, align);
+                    var bar = Ui.Rect("CopyBar", box);
+                    Ui.Row(bar, 0, null, TextAnchor.MiddleLeft, false);
+                    float h = GameStyle.SmallSize * 1.7f;
+                    Ui.Layout(bar, minH: h, prefH: h);
+                    var entry = e;
+                    var flex = Ui.Rect("Flex", bar);
+                    Ui.Layout(flex, flexW: 1);
+                    Ui.Btn copy = null;
+                    copy = Ui.Button(bar, "COPY", () => Copy(entry, copy), size: GameStyle.SmallSize * 0.85f);
+                    copy.Layout.preferredWidth = 100 * k;
+                    copy.Layout.preferredHeight = h;
+                    v.Root = box.gameObject;
+                    break;
+                }
                 v.Text = Ui.Text(_chatContent, "", size, color, align);
                 if (e.Kind == EntryKind.System) v.Text.fontStyle = FontStyles.Italic;
                 v.Root = v.Text.gameObject;
@@ -827,6 +862,27 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         }
         v.Root.transform.SetAsLastSibling();
         return v;
+    }
+
+    private void Copy(ChatEntry e, Ui.Btn btn)
+    {
+        try
+        {
+            GUIUtility.systemCopyBuffer = e.Text ?? "";
+            btn.SetText("COPIED");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Copy failed: " + ex.Message);
+            btn.SetText("FAILED");
+        }
+        StartCoroutine(ResetLabel(btn));
+    }
+
+    private static System.Collections.IEnumerator ResetLabel(Ui.Btn btn)
+    {
+        yield return new WaitForSecondsRealtime(1.5f);
+        if (btn.Label) btn.SetText("COPY");
     }
 
     private static string Format(ChatEntry e) => e.Kind switch
