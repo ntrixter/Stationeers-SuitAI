@@ -52,7 +52,7 @@ internal static class RemoteSandbox
     /// <summary>Null when the call may go ahead; otherwise why it is blocked.</summary>
     public static string Check(string tool, JObject input, string workspace)
     {
-        if (tool != null && tool.StartsWith("mcp__stationeers__")) return null; // game tools, not files
+        if (tool != null && (tool.StartsWith("mcp__stationeers__") || tool.StartsWith(SuitMcp.ToolPrefix))) return null; // game tools, not files
         if (tool == "WebSearch") return null;
         if (tool == "WebFetch") return CheckUrl((string)input["url"]);
 

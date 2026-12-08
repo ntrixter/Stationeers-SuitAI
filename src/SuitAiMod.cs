@@ -13,7 +13,7 @@ public sealed class SuitAiMod : ModBehaviour
 {
     public const string ModId = "com.local.suitai";
     public const string DisplayName = "Suit AI";
-    public const string Version = "0.3.0";
+    public const string Version = "0.4.0";
 
     public override void OnLoaded(ContentHandler contentHandler)
     {
@@ -72,6 +72,8 @@ public static class SuitAiConfig
     public static ConfigEntry<string> RemoteFileTypes;
     public static ConfigEntry<string> SharedNotesDir;
     public static ConfigEntry<string> GuestClaude;
+    public static ConfigEntry<bool> SuitEdit;
+    public static ConfigEntry<bool> SuitShare;
 
     public static string DataDir { get; private set; }
 
@@ -108,6 +110,11 @@ public static class SuitAiConfig
         GuestClaude = File.Bind("Multiplayer", "GuestClaude", "Auto",
             new ConfigDescription("When you join someone else's game: Mine = your own Claude Code on this PC (game tools reach the host's game through Suit AI). Host = the host's Claude (the host must allow you). Auto = Mine if Claude Code is installed here, else Host. The MY PC / HOST PC button in the panel sets this.",
                 new AcceptableValueList<string>("Auto", "Mine", "Host")));
+
+        SuitEdit = File.Bind("Suits", "SuitEdit", true,
+            "SUIT EDIT in the panel. On = your Suit AI may change programmable suits (Hardsuit, HARM): suit and helmet settings, IC code and memory. Each change still goes through ASK/AUTO. Basic suits are always read only.");
+        SuitShare = File.Bind("Suits", "SuitShare", true,
+            "SUIT SHARE in the panel. On = other players' Suit AI may change your programmable suit. Off = they can only read it.");
 
         DataDir = Path.Combine(Paths.ConfigPath, "SuitAI");
         Directory.CreateDirectory(DataDir);

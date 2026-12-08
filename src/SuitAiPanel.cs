@@ -40,7 +40,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private RectTransform _window;
     private CanvasGroup _group;
     private TextMeshProUGUI _status;
-    private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _askBtn, _autoBtn, _sendBtn, _stepsBtn, _modeBtn, _playersBtn;
+    private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _askBtn, _autoBtn, _sendBtn, _stepsBtn, _modeBtn, _playersBtn, _suitEditBtn, _suitShareBtn;
     private int _playersVersion = -1;
     private ScrollRect _chatScroll, _listScroll;
     private RectTransform _chatContent, _listContent;
@@ -128,6 +128,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Guard("host relay", SuitAiHost.Update);
         Guard("remote", () => _remote?.Update());
         Guard("update", () => _local.Update());
+        Guard("suit tools", SuitMcp.Pump);
 
         if (_wasBusy && !_ai.Busy && !_open) _unseenReply = true;
         _wasBusy = _ai.Busy;
@@ -388,6 +389,14 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         }, size: GameStyle.SmallSize);
         _stepsBtn.Layout.preferredWidth = 110 * k;
         _stepsBtn.Layout.preferredHeight = GameStyle.TitleSize * 1.15f;
+
+        // SUIT EDIT: this player's Suit AI may change programmable suits. SUIT SHARE: others may change this player's suit.
+        _suitEditBtn = Ui.Button(bar, "SUIT EDIT", () => SuitAiConfig.SuitEdit.Value = !SuitAiConfig.SuitEdit.Value, size: GameStyle.SmallSize);
+        _suitEditBtn.Layout.preferredWidth = 140 * k;
+        _suitEditBtn.Layout.preferredHeight = GameStyle.TitleSize * 1.15f;
+        _suitShareBtn = Ui.Button(bar, "SUIT SHARE", () => SuitAiConfig.SuitShare.Value = !SuitAiConfig.SuitShare.Value, size: GameStyle.SmallSize);
+        _suitShareBtn.Layout.preferredWidth = 150 * k;
+        _suitShareBtn.Layout.preferredHeight = GameStyle.TitleSize * 1.15f;
         var gap = Ui.Rect("Gap", bar);
         Ui.Layout(gap, minW: 12 * k, prefW: 12 * k);
 
@@ -733,6 +742,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _askBtn.SetTone(auto ? Ui.Tone.Normal : Ui.Tone.Blue);
         _autoBtn.SetTone(auto ? Ui.Tone.Accent : Ui.Tone.Normal);
         _stepsBtn.SetTone(SuitAiConfig.ShowSteps.Value ? Ui.Tone.Blue : Ui.Tone.Normal);
+        _suitEditBtn.SetTone(SuitAiConfig.SuitEdit.Value ? Ui.Tone.Blue : Ui.Tone.Normal);
+        _suitShareBtn.SetTone(SuitAiConfig.SuitShare.Value ? Ui.Tone.Blue : Ui.Tone.Normal);
 
         _sendBtn.SetText(_ai.Busy ? "Stop" : "Send");
         _sendBtn.SetTone(_ai.Busy ? Ui.Tone.Danger : Ui.Tone.Accent);

@@ -7,7 +7,7 @@ This sets up a PC that joins a host's game. In the Suit AI panel (F6) the joinin
 - **HOST PC**: the host's Claude, on the host's account. The host must turn on host mode for this player.
   This PC does not need Claude Code for HOST PC.
 
-The host and every joining player need the same Suit AI version (0.3.0) and the same StationMCP version.
+The host and every joining player need the same Suit AI version (0.4.0) and the same StationMCP version.
 
 Close Stationeers before each step.
 
@@ -54,7 +54,7 @@ The host currently runs:
 1. Get `SuitAI.zip` from the host (`Documents\My Games\Stationeers\mods\SuitAI.zip` on the host's PC)
    and extract it into `C:\Users\<you>\Documents\My Games\Stationeers\mods\`.
    You should get `mods\SuitAI\About\About.xml` and `mods\SuitAI\SuitAI.dll`, not a `SuitAI` folder inside another one.
-2. Start the game. In the LaunchPad mod list, check that Suit AI 0.3.0 is listed and enabled.
+2. Start the game. In the LaunchPad mod list, check that Suit AI 0.4.0 is listed and enabled.
 
 ## 6. Claude Code (only for MY PC)
 

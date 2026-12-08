@@ -51,6 +51,7 @@ internal static class SuitAiHost
             _nextCheck = now + 1f;
             SuitAiNet.ForgetHostSessions(k => NetworkBase.Clients.Any(c => c.connectionId == k));
             McpHostRelay.Forget(s => NetworkBase.Clients.Any(c => c.connectionId == s.Key));
+            SuitApi.ForgetPrefs(k => NetworkBase.Clients.Any(c => c.connectionId == k));
             foreach (var p in Players.Values.ToList())
             {
                 bool present = NetworkBase.Clients.Any(c => c.connectionId == p.Connection);
@@ -106,6 +107,17 @@ internal static class SuitAiHost
             McpHostRelay.Handle(from, o);
             return;
         }
+        if (op == "suit")
+        {
+            // The player's own Claude using suit tools; the rules are checked in SuitApi.
+            SuitMcp.HandleRelayed(from, o);
+            return;
+        }
+        if (op == "suit-pref")
+        {
+            SuitApi.SetPrefs(from.Key, (bool?)o["edit"] != false, (bool?)o["share"] != false);
+            return;
+        }
         if (op == "want-host")
         {
             SuitAiAccess.RequestHost(from);
@@ -159,7 +171,7 @@ internal static class SuitAiHost
             Sender = from,
             SteamId = conn.SteamId,
             Name = string.IsNullOrEmpty(conn.SteamName) ? gameName : conn.SteamName,
-            Ai = new SuitAiController(dir, false),
+            Ai = new SuitAiController(dir, false, from.Key),
         };
         var player = p;
         p.Ai.ContentChanged += () => player.Dirty = true;

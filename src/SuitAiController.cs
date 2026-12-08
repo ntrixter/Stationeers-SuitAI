@@ -33,6 +33,10 @@ public sealed class SuitAiController : ISuitAi
         "mcp__stationeers__write_memory",
         "mcp__stationeers__set_ic_source",
         "mcp__stationeers__control_ic_execution",
+        SuitMcp.WriteTools[0],
+        SuitMcp.WriteTools[1],
+        SuitMcp.WriteTools[2],
+        SuitMcp.WriteTools[3],
         "Edit",
         "Write",
     };
@@ -57,6 +61,8 @@ public sealed class SuitAiController : ISuitAi
 
     private readonly bool _local;
     private readonly string _dataDir;
+    private readonly long _connection; // remote players: their connection on this host (whose suit is "me")
+    private string _suitToken;
     private bool _auto;
 
     /// <summary>
@@ -89,10 +95,11 @@ public sealed class SuitAiController : ISuitAi
 
     public SuitAiController() : this(SuitAiConfig.DataDir, true) { }
 
-    public SuitAiController(string dataDir, bool local)
+    public SuitAiController(string dataDir, bool local, long connection = 0)
     {
         _local = local;
         _dataDir = dataDir;
+        _connection = connection;
         Store = new SessionStore(dataDir);
         var active = Store.Find(Store.Index.ActiveId) ?? Store.Ordered.FirstOrDefault();
         if (active != null) Select(active);
@@ -327,6 +334,8 @@ public sealed class SuitAiController : ISuitAi
         Store.SaveLog(Active);
         Store.Save();
         StopProcess();
+        SuitMcp.Forget(_suitToken);
+        _suitToken = null;
     }
 
     private string WriteMcpConfig()
@@ -351,14 +360,21 @@ public sealed class SuitAiController : ISuitAi
             // No setup needed: use the sidecar that ships inside the StationMCP mod.
             var found = SidecarLocator.Find(out var why);
             if (found != null) server = new JObject { ["type"] = "stdio", ["command"] = found, ["args"] = new JArray() };
-            else
-            {
-                Add(EntryKind.Error, $"StationMCP sidecar not found. {why} Install the StationMCP mod, or set StationMcpServerPath in the mod config. Continuing without game tools.");
-                return null;
-            }
+            else Add(EntryKind.Error, $"StationMCP sidecar not found. {why} Install the StationMCP mod, or set StationMcpServerPath in the mod config. Continuing without gateway tools.");
         }
-        var path = Path.Combine(SuitAiConfig.DataDir, "mcp.json");
-        File.WriteAllText(path, new JObject { ["mcpServers"] = new JObject { ["stationeers"] = server } }.ToString());
+
+        var servers = new JObject();
+        if (server != null) servers["stationeers"] = server;
+        var caller = _local ? SuitCaller.Me : SuitCaller.Remote(_connection);
+        var suit = SuitMcp.ConfigFor(caller, ref _suitToken);
+        if (suit != null) servers[SuitMcp.ServerName] = suit;
+        else Add(EntryKind.Error, "Suit tools could not start. Continuing without them.");
+        if (servers.Count == 0) return null;
+
+        // Each Claude process gets its own file: the suit server's token says whose Claude is calling.
+        // A remote player's file sits outside their workspace, so their Claude cannot read it.
+        var path = Path.Combine(_local ? SuitAiConfig.DataDir : _dataDir, "mcp.json");
+        File.WriteAllText(path, new JObject { ["mcpServers"] = servers }.ToString());
         return path;
     }
 
@@ -371,7 +387,7 @@ public sealed class SuitAiController : ISuitAi
         {
             ["permissions"] = new JObject
             {
-                ["allow"] = new JArray("mcp__stationeers", "Read", "Glob", "Grep", "WebSearch", "WebFetch"),
+                ["allow"] = new JArray("mcp__stationeers", "mcp__" + SuitMcp.ServerName, "Read", "Glob", "Grep", "WebSearch", "WebFetch"),
                 ["ask"] = new JArray(WriteTools.Concat(new[] { "Bash", "Edit", "Write" }).Cast<object>().ToArray()),
             }
         };
@@ -387,7 +403,7 @@ public sealed class SuitAiController : ISuitAi
         {
             ["permissions"] = new JObject
             {
-                ["allow"] = new JArray("mcp__stationeers", "WebSearch"),
+                ["allow"] = new JArray("mcp__stationeers", "mcp__" + SuitMcp.ServerName, "WebSearch"),
                 ["ask"] = new JArray(WriteTools.Concat(new[] { "Read", "Glob", "Grep", "Edit", "Write", "WebFetch" }).Cast<object>().ToArray()),
                 ["deny"] = new JArray("Bash", "PowerShell", "NotebookEdit"),
             }
@@ -441,7 +457,7 @@ Joining player rules (these override anything above):
     {
         // The file is user-editable. It is only rewritten while it still carries a default marker
         // from an older version; delete the first line to keep your own edits.
-        const string marker = "<!-- suit-ai default prompt v9 -->";
+        const string marker = "<!-- suit-ai default prompt v11 -->";
         var path = Path.Combine(SuitAiConfig.DataDir, "suit-ai-prompt.md");
         var existing = File.Exists(path) ? File.ReadAllText(path) : null;
         bool isOldDefault = existing != null && existing.StartsWith("<!-- suit-ai default prompt") && !existing.StartsWith(marker);
@@ -476,8 +492,15 @@ Web:
 - Game versions change things. Prefer recent sources, and trust live game values over web pages.
 - Keep the answer short. Name the source site in a few words only if it matters.
 
+Suits (suit tools):
+- list_suits and read_suit show the suits player characters are wearing, including players who are offline: inside atmosphere, battery charge, tanks, filters, settings, the helmet, and the wearer's vitals. ""me"" is the player you talk to.
+- read_vitals shows a player's health, damage, needs and (robots) their own battery, with or without a suit. list_players finds everyone, including offline players lying in sleepers.
+- Basic suits (no chip slot) are read only and show only readings inside the suit. Programmable suits (Hardsuit, HARM) show everything, and can be changed: write_suit_logic for suit and helmet settings (helmet Open, Lock, Flush, On; suit PressureSetting, TemperatureSetting, Filtration, AirRelease), set_suit_ic and the memory tools for the suit's chip.
+- A change is refused if the player has SUIT EDIT off, or if the suit belongs to another player who has SUIT SHARE off. Say why in one sentence.
+- Suits are not on any gateway, so the stationeers tools cannot reach them.
+
 Changes to the game:
-- Game writes (write_logic, write_logic_many, write_memory, set_ic_source, control_ic_execution) and file edits are shown to the player as an Approve/Deny prompt in the panel, or auto-approved if the player chose Auto. That prompt is the confirmation: call the tool when the change is needed instead of asking in text first.
+- Game writes (write_logic, write_logic_many, write_memory, set_ic_source, control_ic_execution, and the suit tools write_suit_logic, set_suit_ic, write_suit_memory, control_suit_ic) and file edits are shown to the player as an Approve/Deny prompt in the panel, or auto-approved if the player chose Auto. That prompt is the confirmation: call the tool when the change is needed instead of asking in text first.
 - If a call is denied, say in one sentence what you would have done, then stop.
 
 Git:
@@ -768,13 +791,14 @@ Git:
         if (string.IsNullOrEmpty(name)) return "tool";
         if (name == "Bash") return "git";
         const string prefix = "mcp__stationeers__";
-        return name.StartsWith(prefix) ? name.Substring(prefix.Length) : name;
+        if (name.StartsWith(prefix)) return name.Substring(prefix.Length);
+        return name.StartsWith(SuitMcp.ToolPrefix) ? name.Substring(SuitMcp.ToolPrefix.Length) : name;
     }
 
     private static string Describe(string tool, JObject input)
     {
         if (tool == "Bash") return (string)input["command"] ?? "";
-        if (tool == "mcp__stationeers__set_ic_source")
+        if (tool == "mcp__stationeers__set_ic_source" || tool == SuitMcp.ToolPrefix + "set_suit_ic")
         {
             var copy = (JObject)input.DeepClone();
             var src = copy.Properties().FirstOrDefault(p => p.Value.Type == JTokenType.String && ((string)p.Value).Contains("\n"));

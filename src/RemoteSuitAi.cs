@@ -44,6 +44,9 @@ internal sealed class RemoteSuitAi : ISuitAi
     private bool VersionMismatch => _hostVersion != null && _hostVersion != SuitAiMod.Version;
     private string VersionText => $"HOST HAS SUIT AI {_hostVersion.ToUpperInvariant()}, YOU HAVE {SuitAiMod.Version}";
 
+    // SUIT EDIT / SUIT SHARE as last sent to the host (null = not sent on this link yet).
+    private bool? _sentEdit, _sentShare;
+
     // Host mode was asked for in this join (asked again only when the player chooses HOST PC or sends a message).
     private bool _askedHost;
 
@@ -171,9 +174,24 @@ internal sealed class RemoteSuitAi : ISuitAi
                 case "access": ApplyAccess(o); break;
                 case "state": if (_access == "allowed") Apply(o); break;
                 case "mcp-r": _relay.Complete((int?)o["id"] ?? 0, (string)o["r"]); break;
+                case "suit-r": SuitMcp.CompleteRelayed(o); break;
             }
         });
-        _relay.Pump(SuitAiNet.ClientEncrypted && !VersionMismatch, RelayDownReason);
+        bool linked = SuitAiNet.ClientEncrypted && !VersionMismatch;
+        _relay.Pump(linked, RelayDownReason);
+        SuitMcp.RelayDown = linked ? null : RelayDownReason;
+        SendSuitPrefs();
+    }
+
+    // The host enforces both settings, so it needs this player's current values.
+    private void SendSuitPrefs()
+    {
+        if (!SuitAiNet.ClientEncrypted) return;
+        bool edit = SuitAiConfig.SuitEdit.Value, share = SuitAiConfig.SuitShare.Value;
+        if (_sentEdit == edit && _sentShare == share) return;
+        _sentEdit = edit;
+        _sentShare = share;
+        SuitAiNet.SendToHost(new JObject { ["op"] = "suit-pref", ["edit"] = edit, ["share"] = share });
     }
 
     private void PollKey()
@@ -199,6 +217,7 @@ internal sealed class RemoteSuitAi : ISuitAi
         var hv = (string)o["mv"] ?? SuitAiNet.OlderVersion;
         if (hv != _hostVersion && hv != SuitAiMod.Version) Log.Warn($"The host has Suit AI {hv}; you have {SuitAiMod.Version}. Both need the same version.");
         _hostVersion = hv;
+        _sentEdit = _sentShare = null; // new session on the host: send the suit settings again
         _nextHello = 0; // send the Steam ticket now
         if (_access != "allowed") _access = "connecting";
     }
@@ -209,6 +228,8 @@ internal sealed class RemoteSuitAi : ISuitAi
         _heardHost = true;
         SuitAiNet.SetClientSession(null);
         _relay.FailAll("The link to the host's Suit AI restarted. Try again.");
+        SuitMcp.FailRelayed("The link to the host's Suit AI restarted. Try again.");
+        _sentEdit = _sentShare = null;
         _nextKey = 0;
         _connected = false;
         _access = "connecting";
@@ -397,6 +418,8 @@ internal sealed class RemoteSuitAi : ISuitAi
     public void Dispose()
     {
         try { _relay.Dispose(); } catch (Exception e) { Log.Warn("MCP relay stop failed: " + e.Message); }
+        SuitMcp.FailRelayed("Left the game.");
+        SuitMcp.RelayDown = null;
         try { _ticket?.Cancel(); } catch { }
         _ticket = null;
         try { _rsa?.Dispose(); } catch { }

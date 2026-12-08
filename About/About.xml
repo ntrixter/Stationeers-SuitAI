@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>wtf_t</Author>
-  <Version>0.3.0</Version>
+  <Version>0.4.0</Version>
   <Description>In-game suit AI panel (F6) that talks to Claude through the locally installed Claude Code CLI and the StationMCP sidecar.</Description>
   <Tags>
     <Tag>StationeersLaunchPad</Tag>
@@ -16,6 +16,8 @@
 Press F6 to open the suit AI panel.
 
 Uses the Claude Code CLI installed on this computer, signed in with your own Claude account, plus the StationMCP sidecar (taken from the StationMCP mod) for access to your logic networks.
+
+Suits: Suit AI reads the suits players are wearing, online or offline. Basic suits are read only. Hardsuit and HARM suits can also be changed (settings, helmet, IC code) while SUIT EDIT is on, and another player's suit only while they have SUIT SHARE on.
 
 Multiplayer: a joining player picks MY PC (their own Claude, reaching the host's game through Suit AI) or HOST PC (the host's Claude, if the host turns on host mode for them in PLAYERS). Host and players need the same Suit AI version.
 
