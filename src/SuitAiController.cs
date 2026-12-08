@@ -348,8 +348,14 @@ public sealed class SuitAiController : ISuitAi
         }
         if (server == null)
         {
-            Add(EntryKind.Error, "StationMCP server not configured. Set StationMcpServerPath in the mod config. Continuing without game tools.");
-            return null;
+            // No setup needed: use the sidecar that ships inside the StationMCP mod.
+            var found = SidecarLocator.Find(out var why);
+            if (found != null) server = new JObject { ["type"] = "stdio", ["command"] = found, ["args"] = new JArray() };
+            else
+            {
+                Add(EntryKind.Error, $"StationMCP sidecar not found. {why} Install the StationMCP mod, or set StationMcpServerPath in the mod config. Continuing without game tools.");
+                return null;
+            }
         }
         var path = Path.Combine(SuitAiConfig.DataDir, "mcp.json");
         File.WriteAllText(path, new JObject { ["mcpServers"] = new JObject { ["stationeers"] = server } }.ToString());
