@@ -55,9 +55,11 @@ internal static class SuitAiAccess
 
     public static void HandleAuth(Sender s, JObject o, string gameName)
     {
+        bool dedicated = DedicatedSteam.Needed;
         if (!_events)
         {
-            SteamUser.OnValidateAuthTicketResponse += OnValidate;
+            if (dedicated) DedicatedSteam.OnValidate += OnValidate;
+            else SteamUser.OnValidateAuthTicketResponse += OnValidate;
             _events = true;
         }
 
@@ -67,10 +69,18 @@ internal static class SuitAiAccess
             return;
         }
 
+        // Dedicated server still logging on to Steam: answer "unverified" so the client sends its ticket again.
+        if (dedicated && DedicatedSteam.Error == null && !DedicatedSteam.Ready)
+        {
+            SendState(s);
+            return;
+        }
+
         var conn = new Conn { Sender = s, GameName = gameName ?? "player", Since = Time.realtimeSinceStartup };
         Conns[s] = conn;
 
         if (!PacketSender.Hooked) { Fail(conn, "The host's Suit AI cannot identify network senders in this game version."); return; }
+        if (dedicated && DedicatedSteam.Error != null) { Fail(conn, "This dedicated server cannot check Steam IDs."); return; }
         if (!ulong.TryParse((string)o["sid"], out var sid) || sid == 0) { Fail(conn, "No Steam ID sent."); return; }
         conn.SteamId = sid;
 
@@ -87,10 +97,20 @@ internal static class SuitAiAccess
         // ticket cannot push the real player out. A real rejoin works once the old connection is gone (Tick).
         if (Conns.Values.Any(c => c != conn && c.SteamId == sid && c.AuthOpen)) { Fail(conn, "That Steam ID is already connected."); return; }
 
-        BeginAuthResult r;
-        try { r = SteamUser.BeginAuthSession(ticket, sid); }
-        catch (Exception e) { Fail(conn, "Steam check failed: " + e.Message); return; }
-        if (r != BeginAuthResult.OK) { Fail(conn, $"Steam rejected the ticket ({r})."); return; }
+        if (dedicated)
+        {
+            bool ok;
+            try { ok = DedicatedSteam.BeginAuthSession(ticket, sid); }
+            catch (Exception e) { Fail(conn, "Steam check failed: " + e.Message); return; }
+            if (!ok) { Fail(conn, "Steam rejected the ticket."); return; }
+        }
+        else
+        {
+            BeginAuthResult r;
+            try { r = SteamUser.BeginAuthSession(ticket, sid); }
+            catch (Exception e) { Fail(conn, "Steam check failed: " + e.Message); return; }
+            if (r != BeginAuthResult.OK) { Fail(conn, $"Steam rejected the ticket ({r})."); return; }
+        }
 
         conn.AuthOpen = true;
         conn.State = State.Verifying;
@@ -116,6 +136,13 @@ internal static class SuitAiAccess
         {
             conn.State = State.Allowed;
             Log.Info($"{conn.Label} is on the Suit AI allow list.");
+        }
+        else if (DedicatedSteam.Needed)
+        {
+            // Nobody is at the panel to accept. Access comes only from AllowedSteamIds in the server's config.
+            conn.State = State.Denied;
+            conn.Reason = $"Not on this server's Suit AI allow list (Steam {conn.SteamId}).";
+            Log.Info($"{conn.Label} is not on the Suit AI allow list; denied (dedicated server).");
         }
         else
         {
@@ -152,6 +179,8 @@ internal static class SuitAiAccess
     /// <summary>Forgets players who left; an accept lasts for one join.</summary>
     public static void Tick()
     {
+        DedicatedSteam.Start();
+        DedicatedSteam.Pump();
         float now = Time.realtimeSinceStartup;
         if (now < _nextTick) return;
         _nextTick = now + 1f;
@@ -173,7 +202,7 @@ internal static class SuitAiAccess
     {
         if (c.AuthOpen)
         {
-            try { SteamUser.EndAuthSession(c.SteamId); } catch { }
+            EndAuth(c.SteamId);
             c.AuthOpen = false;
         }
         bool wasWaiting = c.State == State.Pending;
@@ -186,7 +215,7 @@ internal static class SuitAiAccess
         bool wasWaiting = c.State == State.Pending;
         if (c.AuthOpen)
         {
-            try { SteamUser.EndAuthSession(c.SteamId); } catch { }
+            EndAuth(c.SteamId);
             c.AuthOpen = false;
         }
         c.State = State.Failed;
@@ -194,6 +223,16 @@ internal static class SuitAiAccess
         Log.Warn($"Suit AI access refused for {c.GameName} ({c.SteamId}) via {c.Sender}: {why}");
         if (wasWaiting) Version++;
         SendState(c);
+    }
+
+    private static void EndAuth(ulong steamId)
+    {
+        try
+        {
+            if (DedicatedSteam.Needed) DedicatedSteam.EndAuthSession(steamId);
+            else SteamUser.EndAuthSession(steamId);
+        }
+        catch { }
     }
 
     public static void SendState(Sender s)
