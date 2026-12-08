@@ -344,7 +344,7 @@ public sealed class SuitAiController : ISuitAi
     {
         // The file is user-editable. It is only rewritten while it still carries a default marker
         // from an older version; delete the first line to keep your own edits.
-        const string marker = "<!-- suit-ai default prompt v5 -->";
+        const string marker = "<!-- suit-ai default prompt v7 -->";
         var path = Path.Combine(SuitAiConfig.DataDir, "suit-ai-prompt.md");
         var existing = File.Exists(path) ? File.ReadAllText(path) : null;
         bool isOldDefault = existing != null && existing.StartsWith("<!-- suit-ai default prompt") && !existing.StartsWith(marker);
@@ -375,11 +375,13 @@ Changes to the game:
 - If a call is denied, say in one sentence what you would have done, then stop.
 
 Git:
-- The Bash tool runs git only. Allowed: status, diff, log, show, rev-parse, ls-files, blame, add, commit. Anything else (push, pull, reset, checkout, other programs) is blocked.
+- The Bash tool runs git only. Allowed: status, diff, log, show, rev-parse, ls-files, blame, add, commit, push. Anything else (pull, reset, checkout, other programs) is blocked.
 - Never use Bash to search, list or read files. No grep, ls, cat, head, tail, find or sed. Use the Grep tool to search file contents, Glob to list files and Read to read them.
 - Never pipe (|) or chain with ;. Instead of `git log | head`, use git's own limits such as `git log --oneline -n 10` or `git show --stat HEAD`.
-- One git command per call, or segments joined with && (cd <path> is allowed). No ; | > < $ or backticks. Use `git -C <repo>` or `cd <repo> &&` to target a repository.
+- One git command per call, or segments joined with && (cd <path> is allowed). No ; | > < $ or backticks. add, commit and push must name the repository with a full path: `git -C <full path> ...` or `cd <full path> && git ...`.
 - After you change files that are inside a git repository, commit them: `git add <the files you changed>` then `git commit -m ""<short summary>""`. Stage only files you changed. add and commit go through the same Approve/Deny prompt.
+- After committing, push with plain `git push` (or `git push origin <branch>`). No force or other options. Push goes through the same Approve/Deny prompt.
+- The Suit AI mod's own source (the repository with SuitAI.csproj) is off limits unless the player directly asks you to change it. Do not edit, commit or push it on your own initiative, even to fix a problem you notice. Changes there always need the player's manual approval.
 - Do not add a Claude-Session trailer to commit messages.
 ");
         }
@@ -517,9 +519,10 @@ Git:
         var input = req["input"] as JObject ?? new JObject();
         var detail = Trim(Describe(tool, input), 1200);
 
+        bool modRepo = false;
         if (tool == "Bash")
         {
-            var verdict = GitGuard.Check((string)input["command"], out var reason);
+            var verdict = GitGuard.Check((string)input["command"], out var reason, out var writeDirs);
             if (verdict == GitGuard.Verdict.Deny)
             {
                 RespondPermission(requestId, input, false, "Blocked by Suit AI: " + reason);
@@ -531,6 +534,28 @@ Git:
                 RespondPermission(requestId, input, true);
                 return;
             }
+            modRepo = writeDirs.Any(GitGuard.IsInModRepo);
+        }
+        else if (tool == "Edit" || tool == "Write")
+        {
+            modRepo = GitGuard.IsInModRepo((string)input["file_path"]);
+        }
+
+        // The Suit AI mod's own repository changes only when the host player approves it by hand.
+        if (modRepo)
+        {
+            if (!_local)
+            {
+                const string why = "The Suit AI mod repository can only be changed by the host player.";
+                RespondPermission(requestId, input, false, "Blocked by Suit AI: " + why);
+                Add(EntryKind.Error, $"Blocked: {ToolLabel(tool)} {Trim(Compact(input), 140)}\n{why}");
+                return;
+            }
+            var guarded = Add(EntryKind.Approval, $"{ToolLabel(tool)} — SUIT AI MOD REPO, approve by hand\n{detail}");
+            guarded.Approval = new PendingApproval { RequestId = requestId, ToolName = tool, Input = input, Detail = detail };
+            Status = "Awaiting approval";
+            Changed();
+            return;
         }
 
         if (AutoApprove)
