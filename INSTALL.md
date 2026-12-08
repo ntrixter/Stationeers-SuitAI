@@ -8,7 +8,7 @@ This sets up a PC for Suit AI: the host's PC, or a PC that joins a host's game. 
   This PC does not need Claude Code for HOST PC.
 
 The host and every joining player need the same Suit AI version and the same StationMCP version.
-Installed from the mod repo (step 5), Suit AI updates itself when the game starts.
+Subscribed on the Steam Workshop (step 5), Suit AI updates through Steam.
 
 Close Stationeers before each step.
 
@@ -43,20 +43,30 @@ A joining PC also needs every Workshop mod of the host's that adds devices or it
 
 ## 5. Suit AI
 
-1. If you copied Suit AI in by hand before, delete `Documents\My Games\Stationeers\mods\SuitAI`.
-   Otherwise it loads twice.
-2. Start the game to the main menu and press F3 to open the console
-   (or the key bound to Toggle Console in the game's key settings).
-3. Type each command and press Enter. The second one downloads the mod; wait for it to finish.
-   ```
-   slp repos add github.com/ntrixter/Stationeers-SuitAI
-   slp repomods add com.local.suitai
-   ```
-4. Restart the game. In the LaunchPad mod list, check that Suit AI is listed and enabled.
+Install Suit AI one way only. Two copies (Workshop, LaunchPad repo, or a hand-copied `mods\SuitAI`)
+load twice and break joining.
 
-LaunchPad checks for a new Suit AI version each time the game starts and installs it
-(settings `RepoCheckUpdates` and `RepoModCheckUpdates`, on by default).
-To update by hand: `slp repos updateall`, then `slp repomods updateall`, then restart the game.
+1. Remove any other copy:
+   - a hand-copied `Documents\My Games\Stationeers\mods\SuitAI` folder: delete it;
+   - a LaunchPad repo install: start the game, press P on the loading screen, press M,
+     and type `repomods remove com.local.suitai` in the LaunchPad console.
+2. Subscribe to Suit AI on the Workshop:
+   https://steamcommunity.com/sharedfiles/filedetails/?id=3853152005
+3. Start the game and press M on the loading screen. Tick Suit AI (source Workshop) in your pack,
+   then press Space.
+
+Steam updates Suit AI like any other Workshop mod.
+
+### Without the Workshop: LaunchPad repo
+
+LaunchPad can also install Suit AI from this GitHub repo and update it when the game starts.
+In the game console (F3):
+```
+slp repos add github.com/ntrixter/Stationeers-SuitAI
+slp repomods add com.local.suitai
+```
+LaunchPad 1.3.0 drops a repo mod from your pack after each update: press M on the loading screen,
+tick the new Suit AI and remove the old entry.
 
 ## 6. Claude Code (only for MY PC)
 

@@ -4,12 +4,8 @@ A Stationeers mod (StationeersLaunchPad, BepInEx 5). Press F6 in game to open a 
 through the Claude Code CLI on your PC and the StationMCP mod's sidecar. It covers single player, listen hosts,
 joining players and Windows dedicated servers.
 
-Install and update: see [INSTALL.md](INSTALL.md). Short version, in the game console:
-
-```
-slp repos add github.com/ntrixter/Stationeers-SuitAI
-slp repomods add com.local.suitai
-```
+Install: subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3853152005).
+Full setup, including the LaunchPad repo install without the Workshop: [INSTALL.md](INSTALL.md).
 
 ## Building
 
@@ -32,12 +28,14 @@ Release builds also write `bin\Release\netstandard2.1\SuitAI-<version>.zip`.
 
 ## Releasing
 
-1. Set the same version in `About/About.xml`, `SuitAI.csproj` and `SuitAiMod.Version`.
-2. Build Release, commit and push.
-3. `gh release create v<version> bin/Release/netstandard2.1/SuitAI-<version>.zip --title "Suit AI <version>"`
-
-The `Build modrepo` workflow then updates `modrepo.xml` on the `modrepo` branch, and LaunchPad picks the new
-version up the next time each player starts the game.
+1. Set the same version in `About/About.xml`, `SuitAI.csproj` and `SuitAiMod.Version`, and replace
+   `ChangeLog` in About.xml (it becomes the Workshop change note).
+2. Build Release (installs to `mods\SuitAI`), commit and push.
+3. Workshop: in the game's Workshop menu, select Suit AI (Local) and click Update. `WorkshopHandle` in
+   About.xml keeps it on the same Workshop item.
+4. GitHub: `gh release create v<version> bin/Release/netstandard2.1/SuitAI-<version>.zip --title "Suit AI <version>"`.
+   The `Build modrepo` workflow then updates `modrepo.xml` for LaunchPad repo installs, and the zip is
+   what dedicated servers use.
 
 ## License
 

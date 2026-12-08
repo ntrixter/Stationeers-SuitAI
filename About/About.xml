@@ -1,17 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ModMetadata xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<ModMetadata>
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
   <Version>0.5.2</Version>
-  <Description>In-game suit AI panel (F6) that talks to Claude through the locally installed Claude Code CLI and the StationMCP sidecar.</Description>
-  <Tags>
-    <Tag>StationeersLaunchPad</Tag>
-  </Tags>
-  <Dependencies />
-  <LoadBefore />
-  <LoadAfter />
+  <ModSide>Both</ModSide>
+  <WorkshopHandle>3853152005</WorkshopHandle>
+
+  <Description>
+[h1]Suit AI[/h1]
+An in-game panel (F6) for talking to Claude about your station. Claude reads and changes your logic networks, IC code and suits through the game, and every change waits for your Approve or Deny.
+
+[b]Requires:[/b] BepInEx 5, StationeersLaunchPad, the [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3783225282]StationMCP[/url] mod, and the Claude Code CLI installed on your PC and signed in with your own Claude account. Windows only.
+
+[h2]What it does[/h2]
+[list]
+[*]Chat with Claude in a panel styled like the Stationpedia. Choose the model and thinking effort.
+[*]Game tools through StationMCP: list devices on a data network, read and write logic values, read and write IC10 code and chip memory.
+[*]Chips outside IC Housings: Laptop, Advanced Tablet, AIMeE, Survival Belt and devices such as Filtration or Air Conditioners.
+[*]Suits: read the suits players are wearing, online or offline. Hardsuit and HARM suits can also be changed while SUIT EDIT is on.
+[*]Writes go through an Approve/Deny prompt, or AUTO if you trust it.
+[/list]
+
+[h2]Multiplayer[/h2]
+Host and players need the same Suit AI version. A joining player picks:
+[list]
+[*][b]MY PC[/b]: their own Claude on their own PC and account. Its game tools reach the host's game through Suit AI. No extra port.
+[*][b]HOST PC[/b]: the host's Claude, if the host turns on host mode for that player in PLAYERS.
+[/list]
+Windows dedicated servers work too: host mode there comes from AllowedSteamIds in the server's config.
+
+[h2]Setup[/h2]
+[olist]
+[*]Install BepInEx 5 and StationeersLaunchPad.
+[*]Subscribe to StationMCP and Suit AI.
+[*]Install Claude Code and sign in once: run [i]claude[/i] in PowerShell and type [i]/login[/i].
+[*]Start the game and press F6.
+[/olist]
+Full guide and source (MIT): [url=https://github.com/ntrixter/Stationeers-SuitAI]github.com/ntrixter/Stationeers-SuitAI[/url]
+
+Settings: BepInEx\config\com.local.suitai.cfg
+  </Description>
+
   <InGameDescription><![CDATA[<size=30><color=#ffa500>Suit AI</color></size>
+<b>WARNING:</b> <color=#ff0000>This is a StationeersLaunchPad mod. It requires BepInEx, StationeersLaunchPad, the StationMCP mod and the Claude Code CLI.</color>
 
 Press F6 to open the suit AI panel.
 
@@ -22,4 +54,19 @@ Suits: Suit AI reads the suits players are wearing, online or offline. Basic sui
 Multiplayer: a joining player picks MY PC (their own Claude, reaching the host's game through Suit AI) or HOST PC (the host's Claude, if the host turns on host mode for them in PLAYERS). Host and players need the same Suit AI version.
 
 Settings: BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
+
+  <ChangeLog>
+[h3]Version 0.5.2[/h3]
+[list]
+[*]First Workshop release.
+[*]Device chip tools for chips outside IC Housings (Laptop, Advanced Tablet, AIMeE, Survival Belt, network and wireless devices).
+[*]Mod icon.
+[/list]
+  </ChangeLog>
+
+  <Tags>
+    <Tag>StationeersLaunchPad</Tag>
+  </Tags>
+
+  <DependsOn WorkshopHandle="3783225282" />
 </ModMetadata>
