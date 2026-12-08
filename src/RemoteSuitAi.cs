@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
+using Steamworks;
 using UnityEngine;
 
 namespace SuitAI;
@@ -17,6 +19,20 @@ internal sealed class RemoteSuitAi : ISuitAi
     private bool _connected;
     private float _started, _nextHello;
 
+    // Access: the host checks this player's Steam ticket, then the host player accepts or denies.
+    private Task<AuthTicket> _ticketTask;
+    private AuthTicket _ticket;
+    private bool _noTicket;
+    private bool _heardHost;
+    private string _access = "connecting";
+    private string _why;
+    private int _authTries;
+
+    // Encryption: an RSA key pair for this join; the host answers with session keys (see CryptoSession).
+    private Task<System.Security.Cryptography.RSA> _rsaTask;
+    private System.Security.Cryptography.RSA _rsa;
+    private float _nextKey;
+
     public event Action ContentChanged;
 
     public SessionInfo Active => _active;
@@ -29,8 +45,23 @@ internal sealed class RemoteSuitAi : ISuitAi
     public UsageWindow FiveHour { get; private set; }
     public UsageWindow SevenDay { get; private set; }
 
-    public string Banner => _connected ? "HOST PC"
-        : Time.realtimeSinceStartup - _started > 30f ? "HOST HAS NO SUIT AI" : "CONNECTING";
+    public string Banner
+    {
+        get
+        {
+            if (_connected && _access == "allowed") return "HOST PC";
+            if (_noTicket) return "NO STEAM TICKET";
+            if (_rsaTask != null && _rsaTask.IsFaulted) return "ENCRYPTION UNAVAILABLE";
+            switch (_access)
+            {
+                case "verifying": return "CHECKING STEAM ID";
+                case "pending": return "WAITING FOR HOST TO ACCEPT";
+                case "denied": return "HOST DENIED ACCESS";
+                case "failed": return "STEAM CHECK FAILED";
+            }
+            return !_heardHost && Time.realtimeSinceStartup - _started > 30f ? "HOST HAS NO SUIT AI" : "CONNECTING";
+        }
+    }
 
     public bool AutoApprove
     {
@@ -50,13 +81,114 @@ internal sealed class RemoteSuitAi : ISuitAi
 
     public void Update()
     {
-        // A host without the mod cannot decode the message, so stop asking after a few tries.
-        if (!_connected && Time.realtimeSinceStartup >= _nextHello && Time.realtimeSinceStartup - _started < 30f)
+        PollTicket();
+        PollKey();
+        float now = Time.realtimeSinceStartup;
+
+        if (!SuitAiNet.ClientEncrypted)
         {
-            _nextHello = Time.realtimeSinceStartup + 3f;
-            SuitAiNet.SendToHost(new JObject { ["op"] = "hello", ["v"] = 1, ["auto"] = SuitAiConfig.AutoApprove });
+            // Start encryption first. A host without the mod cannot decode the message, so stop after 30 seconds of silence.
+            if (_rsa != null && now >= _nextKey && (_heardHost || now - _started < 30f))
+            {
+                _nextKey = now + 3f;
+                SuitAiNet.SendToHost(new JObject { ["op"] = "key", ["v"] = 3, ["pub"] = CryptoSession.PublicKeyJson(_rsa) });
+            }
         }
-        SuitAiNet.Pump((_, o) => { if ((string)o["op"] == "state") Apply(o); });
+        // Then send the Steam ticket (encrypted) until the host answers. After a refusal, retry a few times
+        // (e.g. an old connection was still open).
+        else if (_ticket != null && now >= _nextHello &&
+                 (_access == "connecting" || _access == "unverified" || (_access == "failed" && _authTries < 4)))
+        {
+            _nextHello = now + (_access == "failed" ? 5f : 3f);
+            _authTries++;
+            SuitAiNet.SendToHost(new JObject
+            {
+                ["op"] = "auth",
+                ["v"] = 2,
+                ["sid"] = SteamClient.SteamId.Value.ToString(),
+                ["t"] = Convert.ToBase64String(_ticket.Data),
+            });
+        }
+
+        SuitAiNet.Pump((_, o) =>
+        {
+            switch ((string)o["op"])
+            {
+                case "key": ApplyKey(o); break;
+                case "key-needed": RestartKey(); break;
+                case "access": ApplyAccess(o); break;
+                case "state": if (_access == "allowed") Apply(o); break;
+            }
+        });
+    }
+
+    private void PollKey()
+    {
+        if (_rsa != null) return;
+        if (_rsaTask == null) { _rsaTask = Task.Run(CryptoSession.NewClientKey); return; }
+        if (!_rsaTask.IsCompleted) return;
+        if (_rsaTask.IsFaulted) { Log.Error("Could not make an encryption key", _rsaTask.Exception); return; }
+        _rsa = _rsaTask.Result;
+    }
+
+    private void ApplyKey(JObject o)
+    {
+        if (_rsa == null) return;
+        try { SuitAiNet.SetClientSession(CryptoSession.ClientAccept(_rsa, (string)o["k"])); }
+        catch (Exception e) { Log.Warn("Bad key reply from host: " + e.Message); return; }
+        _heardHost = true;
+        _nextHello = 0; // send the Steam ticket now
+        if (_access != "allowed") _access = "connecting";
+    }
+
+    // The host lost or rejected our session (e.g. its Suit AI restarted). Start over.
+    private void RestartKey()
+    {
+        _heardHost = true;
+        SuitAiNet.SetClientSession(null);
+        _nextKey = 0;
+        _connected = false;
+        _access = "connecting";
+        _authTries = 0;
+        ContentChanged?.Invoke();
+    }
+
+    private void PollTicket()
+    {
+        if (_ticket != null || _noTicket) return;
+        try
+        {
+            if (_ticketTask == null) { _ticketTask = SteamUser.GetAuthSessionTicketAsync(); return; }
+            if (!_ticketTask.IsCompleted) return;
+            _ticket = _ticketTask.IsFaulted ? null : _ticketTask.Result;
+        }
+        catch (Exception e) { Log.Warn("Steam ticket failed: " + e.Message); _ticket = null; }
+        if (_ticket == null) { _noTicket = true; ContentChanged?.Invoke(); }
+    }
+
+    private void ApplyAccess(JObject o)
+    {
+        _heardHost = true;
+        var state = (string)o["s"] ?? "unverified";
+        var was = _access;
+        _access = state;
+        _why = (string)o["why"];
+        if (state == "allowed")
+        {
+            if (was != "allowed")
+            {
+                _authTries = 0;
+                // Full resend of this player's sessions from the host.
+                SuitAiNet.SendToHost(new JObject { ["op"] = "hello", ["v"] = 2, ["auto"] = SuitAiConfig.AutoApprove });
+            }
+        }
+        else
+        {
+            _connected = false;
+            if (state == "failed" && was != "failed") Log.Warn("Host refused Suit AI access: " + _why);
+            if (state != "failed") _authTries = 0;
+        }
+        if (was != state) ContentChanged?.Invoke();
     }
 
     private void Apply(JObject o)
@@ -119,9 +251,22 @@ internal sealed class RemoteSuitAi : ISuitAi
 
     private bool Ready()
     {
-        if (_connected) return true;
-        LocalNote("Not connected to the host's Suit AI. Both players need the Suit AI mod.");
+        if (_connected && _access == "allowed") return true;
+        LocalNote(NotReadyText());
         return false;
+    }
+
+    private string NotReadyText()
+    {
+        if (_noTicket) return "Could not get a Steam ticket to prove your Steam ID. Is Steam running?";
+        switch (_access)
+        {
+            case "verifying": return "The host is checking your Steam ID.";
+            case "pending": return "Waiting for the host to accept you.";
+            case "denied": return "The host denied you access to their Suit AI.";
+            case "failed": return "The host could not verify your Steam ID" + (string.IsNullOrEmpty(_why) ? "." : ": " + _why);
+        }
+        return "Not connected to the host's Suit AI. Both players need the Suit AI mod.";
     }
 
     private void LocalNote(string text)
@@ -134,7 +279,7 @@ internal sealed class RemoteSuitAi : ISuitAi
     public void Send(string text)
     {
         if (string.IsNullOrWhiteSpace(text) || Busy) return;
-        if (!_connected)
+        if (!_connected || _access != "allowed")
         {
             if (_active == null) { _active = new SessionInfo { Id = "", Name = "Not connected", Log = new List<ChatEntry>() }; }
             Ready();
@@ -177,5 +322,12 @@ internal sealed class RemoteSuitAi : ISuitAi
 
     public void SetEffort(string effort) { if (Ready()) SuitAiNet.SendToHost(new JObject { ["op"] = "effort", ["effort"] = effort ?? "" }); }
 
-    public void Dispose() => SuitAiNet.Clear();
+    public void Dispose()
+    {
+        try { _ticket?.Cancel(); } catch { }
+        _ticket = null;
+        try { _rsa?.Dispose(); } catch { }
+        _rsa = null;
+        SuitAiNet.Clear();
+    }
 }

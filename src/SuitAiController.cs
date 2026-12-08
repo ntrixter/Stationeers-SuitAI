@@ -56,7 +56,23 @@ public sealed class SuitAiController : ISuitAi
     private static UsageWindow _sharedFive, _sharedSeven;
 
     private readonly bool _local;
+    private readonly string _dataDir;
     private bool _auto;
+
+    /// <summary>
+    /// Where Claude runs. The host uses the configured folder. A remote player gets players\&lt;steamid&gt;\workspace,
+    /// so their Claude has its own transcripts and memory and cannot reach the host's sessions.
+    /// </summary>
+    public string WorkDir
+    {
+        get
+        {
+            if (_local) return SuitAiConfig.ResolveWorkingDirectory();
+            var dir = Path.Combine(_dataDir, "workspace");
+            Directory.CreateDirectory(dir);
+            return Path.GetFullPath(dir);
+        }
+    }
 
     public IEnumerable<SessionInfo> Sessions => Store.Ordered;
     public bool HasSessions => Store.Index.Sessions.Count > 0;
@@ -76,6 +92,7 @@ public sealed class SuitAiController : ISuitAi
     public SuitAiController(string dataDir, bool local)
     {
         _local = local;
+        _dataDir = dataDir;
         Store = new SessionStore(dataDir);
         var active = Store.Find(Store.Index.ActiveId) ?? Store.Ordered.FirstOrDefault();
         if (active != null) Select(active);
@@ -124,7 +141,7 @@ public sealed class SuitAiController : ISuitAi
             Active = null;
             Busy = false;
         }
-        Store.Delete(s, SuitAiConfig.ResolveWorkingDirectory());
+        Store.Delete(s, WorkDir);
         var next = Store.Ordered.FirstOrDefault();
         if (Active == null && next != null) Select(next);
         Changed();
@@ -169,6 +186,11 @@ public sealed class SuitAiController : ISuitAi
         text = text?.Trim();
         if (string.IsNullOrEmpty(text) || Busy) return;
         if (Active == null) NewSession();
+        if (!_local && text.StartsWith("/"))
+        {
+            Add(EntryKind.Error, "Slash commands are not available to joining players.");
+            return;
+        }
 
         if (!Active.Named && Active.Log.All(e => e.Kind != EntryKind.User))
             Active.Name = text.Length > 40 ? text.Substring(0, 40).TrimEnd() + "…" : text;
@@ -229,14 +251,15 @@ public sealed class SuitAiController : ISuitAi
             return false;
         }
 
-        var cwd = SuitAiConfig.ResolveWorkingDirectory();
+        var cwd = WorkDir;
         string mcpConfig, settings, prompt;
         try
         {
             StationpediaDump.Write(force: false);
             mcpConfig = WriteMcpConfig();
-            settings = WriteSettings();
-            prompt = EnsurePromptFile();
+            settings = _local ? WriteSettings() : WriteRemoteSettings();
+            prompt = _local ? EnsurePromptFile() : WriteRemotePrompt(cwd);
+            if (!_local) CopyOldTranscript(cwd);
         }
         catch (Exception e)
         {
@@ -253,11 +276,19 @@ public sealed class SuitAiController : ISuitAi
             "--include-partial-messages",
             "--model", Active.Model,
             "--permission-prompt-tool", "stdio",
-            "--tools", "Read,Glob,Grep,Edit,Write,Bash,WebSearch,WebFetch",
+            "--tools", _local ? "Read,Glob,Grep,Edit,Write,Bash,WebSearch,WebFetch" : string.Join(",", RemoteSandbox.Tools),
             "--settings", settings,
             "--append-system-prompt-file", prompt,
             "--add-dir", StationpediaDump.Dir,
         };
+        // Remote players: no shell, the host's own Claude settings files are ignored,
+        // and file tools stay inside the working directory and --add-dir.
+        if (!_local)
+        {
+            args.Add("--restricted");
+            var shared = RemoteSandbox.SharedNotes;
+            if (shared != null) { args.Add("--add-dir"); args.Add(shared); }
+        }
         if (!string.IsNullOrEmpty(Active.Effort)) { args.Add("--effort"); args.Add(Active.Effort); }
         if (mcpConfig != null)
         {
@@ -343,11 +374,68 @@ public sealed class SuitAiController : ISuitAi
         return path;
     }
 
+    // Every file tool is asked, so HandleControlRequest checks it against RemoteSandbox first.
+    private static string WriteRemoteSettings()
+    {
+        var settings = new JObject
+        {
+            ["permissions"] = new JObject
+            {
+                ["allow"] = new JArray("mcp__stationeers", "WebSearch"),
+                ["ask"] = new JArray(WriteTools.Concat(new[] { "Read", "Glob", "Grep", "Edit", "Write", "WebFetch" }).Cast<object>().ToArray()),
+                ["deny"] = new JArray("Bash", "PowerShell", "NotebookEdit"),
+            }
+        };
+        var path = Path.Combine(SuitAiConfig.DataDir, "settings-remote.json");
+        File.WriteAllText(path, settings.ToString());
+        return path;
+    }
+
+    // The host's prompt plus rules for a joining player. Written on each start; Claude cannot read this folder.
+    private string WriteRemotePrompt(string workspace)
+    {
+        var host = EnsurePromptFile();
+        var text = File.ReadAllText(host);
+        var types = string.Join(", ", RemoteSandbox.FileTypes().OrderBy(t => t));
+        var shared = RemoteSandbox.SharedNotes;
+        var notes = shared == null
+            ? $" Keep device notes in {Path.Combine(workspace, "device-notes")}."
+            : $" The host's device notes in {shared} are shared: read them before searching elsewhere, and save what you learn about a device there as .md, following its README.md.";
+        text += $@"
+
+Joining player rules (these override anything above):
+- You are running on the host's PC for a player who joined the host's game.
+- Files: you can read and write only in {workspace}, and read the Stationpedia in {StationpediaDump.Dir}.{notes} Everything else on this PC is off limits.
+- In your workspace you can save only these file types: {types}. No hidden files or folders.
+- There is no shell and no git. Ignore the Git section above and any notes or CLAUDE.md elsewhere on this PC.
+- Live game tools (stationeers) work as normal.
+";
+        var path = Path.Combine(_dataDir, "prompt.md");
+        File.WriteAllText(path, text);
+        return path;
+    }
+
+    // Sessions started before 0.2.0 ran in the host's working directory. Copy this session's own transcript
+    // into the player's workspace project so --resume keeps its history. Only this session's file is copied.
+    private void CopyOldTranscript(string workspace)
+    {
+        if (Active == null || SessionStore.TranscriptExists(workspace, Active.Id)) return;
+        try
+        {
+            var old = Path.Combine(SessionStore.TranscriptDir(SuitAiConfig.ResolveWorkingDirectory()), Active.Id + ".jsonl");
+            if (!File.Exists(old)) return;
+            var dir = SessionStore.TranscriptDir(workspace);
+            Directory.CreateDirectory(dir);
+            File.Copy(old, Path.Combine(dir, Active.Id + ".jsonl"));
+        }
+        catch (Exception e) { Log.Warn("Could not carry over transcript: " + e.Message); }
+    }
+
     private static string EnsurePromptFile()
     {
         // The file is user-editable. It is only rewritten while it still carries a default marker
         // from an older version; delete the first line to keep your own edits.
-        const string marker = "<!-- suit-ai default prompt v8 -->";
+        const string marker = "<!-- suit-ai default prompt v9 -->";
         var path = Path.Combine(SuitAiConfig.DataDir, "suit-ai-prompt.md");
         var existing = File.Exists(path) ? File.ReadAllText(path) : null;
         bool isOldDefault = existing != null && existing.StartsWith("<!-- suit-ai default prompt") && !existing.StartsWith(marker);
@@ -374,6 +462,7 @@ Stationpedia:
 - For a question about what a device or item is or does, its logic types, slots, power or how to build it, check the Stationpedia first: Grep index.md (or the folder) for the name or prefab hash, then Read the page file.
 - The Stationpedia folder is read-only. Never edit, create or delete files there; such writes are blocked. Do not copy whole pages elsewhere.
 - To keep information about a device (a quirk, a figure from the Stationpedia, a live measurement), write it to the device notes that the working directory's CLAUDE.md points to, following their rules. Tag facts taken from the Stationpedia with [stationpedia].
+- Gas and liquid pages end with a Phase change section from the game's own formulas: when it condenses, evaporates or freezes, the boiling curve formula, and pressure/temperature tables. Use it for any phase question, and compute exact points with the formula rather than estimating.
 - Stationpedia pages show the game's defaults. For values on the player's network, read them live with the stationeers tools.
 
 Web:
@@ -529,6 +618,23 @@ Git:
         var tool = (string)req["tool_name"];
         var input = req["input"] as JObject ?? new JObject();
         var detail = Trim(Describe(tool, input), 1200);
+
+        // Joining players: checked before anything else, including Auto approval.
+        if (!_local)
+        {
+            var blocked = RemoteSandbox.Check(tool, input, WorkDir);
+            if (blocked != null)
+            {
+                RespondPermission(requestId, input, false, "Blocked by Suit AI: " + blocked);
+                Add(EntryKind.Error, $"Blocked: {ToolLabel(tool)} {Trim(Compact(input), 140)}\n{blocked}");
+                return;
+            }
+            if (RemoteSandbox.IsReadTool(tool))
+            {
+                RespondPermission(requestId, input, true); // reads inside the sandbox need no approval
+                return;
+            }
+        }
 
         bool modRepo = false;
         if (tool == "Bash")

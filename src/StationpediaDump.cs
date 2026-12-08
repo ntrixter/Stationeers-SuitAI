@@ -86,6 +86,11 @@ public static class StationpediaDump
             var pages = Stationpedia.StationpediaPages;
             if (pages == null || pages.Count == 0) return;
 
+            var gasNames = new Dictionary<Assets.Scripts.Atmospherics.Chemistry.GasType, string>();
+            foreach (var page in pages)
+                if (page != null && !string.IsNullOrEmpty(page.Key) && page.GasType != Assets.Scripts.Atmospherics.Chemistry.GasType.Undefined && !gasNames.ContainsKey(page.GasType))
+                    gasNames[page.GasType] = Clean(page.Title) + " (" + FileName(page.Key) + ")";
+
             var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var index = new StringBuilder("# Stationpedia index\nTitle | page file | prefab hash\n\n");
             foreach (var page in pages.ToList())
@@ -93,7 +98,7 @@ public static class StationpediaDump
                 if (page == null || string.IsNullOrEmpty(page.Key) || page.Key.EndsWith("Template")) continue;
                 var title = Clean(page.Title);
                 string body;
-                try { body = Render(page, title); }
+                try { body = Render(page, title, gasNames); }
                 catch (Exception e) { Log.Warn($"Stationpedia page {page.Key}: {e.Message}"); continue; }
                 if (body == null) continue;
                 var name = FileName(page.Key);
@@ -142,7 +147,7 @@ public static class StationpediaDump
         }
     }
 
-    private static string Render(StationpediaPage page, string title)
+    private static string Render(StationpediaPage page, string title, IDictionary<Assets.Scripts.Atmospherics.Chemistry.GasType, string> gasNames)
     {
         var description = Clean(page.Description);
         var sb = new StringBuilder();
@@ -201,6 +206,11 @@ public static class StationpediaDump
         if (description.Length > 0) sb.Append("\n## Description\n").Append(description).Append('\n');
         if (props.Length > 0) sb.Append("\n## Properties\n").Append(props);
         sb.Append(sections);
+        if (page.GasType != Assets.Scripts.Atmospherics.Chemistry.GasType.Undefined)
+        {
+            try { sb.Append(GasPhase.Section(page.GasType, gasNames)); }
+            catch (Exception e) { Log.Warn($"Gas phase data for {page.Key}: {e.Message}"); }
+        }
         return sb.ToString();
     }
 

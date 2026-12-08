@@ -24,7 +24,6 @@ public sealed class SuitAiNetMessage : MessageBase<SuitAiNetMessage>
     public ushort Count;
     public string Data;
 
-    [ThreadStatic] internal static long CurrentSender;
 
     public override void Serialize(RocketBinaryWriter writer)
     {
@@ -40,7 +39,7 @@ public sealed class SuitAiNetMessage : MessageBase<SuitAiNetMessage>
         Part = reader.ReadUInt16();
         Count = reader.ReadUInt16();
         Data = reader.ReadString();
-        SuitAiNet.Receive(CurrentSender, Id, Part, Count, Data);
+        SuitAiNet.Receive(PacketSender.Current, Id, Part, Count, Data);
     }
 }
 
@@ -50,23 +49,62 @@ internal static class SuitAiNet
 
     private sealed class Pending { public string[] Parts; public int Have; public float Started; }
 
-    private static readonly ConcurrentQueue<(long sender, string json)> Inbox = new ConcurrentQueue<(long, string)>();
-    private static readonly Dictionary<(long, int), Pending> Partial = new Dictionary<(long, int), Pending>();
+    private static readonly ConcurrentQueue<(Sender sender, string json)> Inbox = new ConcurrentQueue<(Sender, string)>();
+    private static readonly Dictionary<(Sender, int), Pending> Partial = new Dictionary<(Sender, int), Pending>();
     private static readonly object Lock = new object();
     private static int _nextId = new Random().Next();
+    private const int MaxParts = 2000;         // ~760 KB per payload
+    private const int MaxPartialPerSender = 16;
+
+    // Encryption: one session per client on the host, one session on a client. See CryptoSession.
+    private static CryptoSession _clientSession;
+    private static readonly Dictionary<long, CryptoSession> HostSessions = new Dictionary<long, CryptoSession>();
+    private static readonly Dictionary<long, float> LastKeyNeeded = new Dictionary<long, float>();
+
+    // The only messages that travel in plain text: the key exchange itself.
+    private static bool IsKeyExchange(JObject o)
+    {
+        var op = (string)o["op"];
+        return op == "key" || op == "key-needed";
+    }
+
+    public static bool ClientEncrypted => _clientSession != null;
+    public static void SetClientSession(CryptoSession s) => _clientSession = s;
+
+    /// <summary>Host: a client sent its public key. Start a new session for that connection and send the keys back.</summary>
+    public static bool AcceptClientKey(Sender from, JObject o)
+    {
+        CryptoSession session;
+        string sealedKeys;
+        try { session = CryptoSession.HostAccept(o["pub"] as JObject ?? new JObject(), out sealedKeys); }
+        catch (Exception e) { Log.Warn($"Bad key from {from}: {e.Message}"); return false; }
+        HostSessions[from.Key] = session;
+        Send(new JObject { ["op"] = "key", ["k"] = sealedKeys }, from.Key);
+        return true;
+    }
+
+    public static void ForgetHostSessions(Func<long, bool> keep)
+    {
+        foreach (var k in new List<long>(HostSessions.Keys)) if (!keep(k)) { HostSessions.Remove(k); LastKeyNeeded.Remove(k); }
+    }
 
     public static bool IsHost => NetworkManager.IsServer;
     public static bool IsClient => NetworkManager.IsClient;
 
-    internal static void Receive(long sender, int id, int part, int count, string data)
+    internal static void Receive(Sender sender, int id, int part, int count, string data)
     {
-        if (count <= 0 || part >= count) return;
+        if (count <= 0 || part >= count || count > MaxParts) return;
         if (count == 1) { Inbox.Enqueue((sender, data)); return; }
         lock (Lock)
         {
             var key = (sender, id);
             if (!Partial.TryGetValue(key, out var p))
+            {
+                int open = 0;
+                foreach (var k in Partial.Keys) if (k.Item1.Equals(sender)) open++;
+                if (open >= MaxPartialPerSender) return;
                 Partial[key] = p = new Pending { Parts = new string[count], Started = UnityEngine.Time.realtimeSinceStartup };
+            }
             if (p.Parts.Length != count || p.Parts[part] != null) return;
             p.Parts[part] = data ?? "";
             if (++p.Have < count) return;
@@ -76,13 +114,15 @@ internal static class SuitAiNet
     }
 
     /// <summary>Drains complete payloads on the main thread.</summary>
-    public static void Pump(Action<long, JObject> handler)
+    public static void Pump(Action<Sender, JObject> handler)
     {
         while (Inbox.TryDequeue(out var item))
         {
             JObject o;
             try { o = JObject.Parse(item.json); }
             catch (Exception e) { Log.Warn("Bad network payload: " + e.Message); continue; }
+            o = Unseal(item.sender, o);
+            if (o == null) continue;
             try { handler(item.sender, o); }
             catch (Exception e) { Log.Error("Network payload handling failed", e); }
         }
@@ -90,29 +130,57 @@ internal static class SuitAiNet
         {
             if (Partial.Count == 0) return;
             float now = UnityEngine.Time.realtimeSinceStartup;
-            var stale = new List<(long, int)>();
+            var stale = new List<(Sender, int)>();
             foreach (var kv in Partial) if (now - kv.Value.Started > 30f) stale.Add(kv.Key);
             foreach (var k in stale) Partial.Remove(k);
         }
+    }
+
+    // Opens an encrypted payload. Plain text gets through only for the key exchange.
+    private static JObject Unseal(Sender sender, JObject o)
+    {
+        if ((string)o["op"] != "enc") return IsKeyExchange(o) ? o : null;
+
+        CryptoSession session;
+        if (IsHost) HostSessions.TryGetValue(sender.Key, out session);
+        else session = _clientSession;
+        var inner = session?.Open(o);
+        if (inner != null) return inner;
+
+        // Host: no session or a bad message. Ask the client to start over (at most every 2 seconds).
+        if (IsHost && sender.Known)
+        {
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            if (!LastKeyNeeded.TryGetValue(sender.Key, out var last) || now - last > 2f)
+            {
+                LastKeyNeeded[sender.Key] = now;
+                Send(new JObject { ["op"] = "key-needed" }, sender.Key);
+            }
+        }
+        return null;
     }
 
     public static void Clear()
     {
         while (Inbox.TryDequeue(out _)) { }
         lock (Lock) Partial.Clear();
+        _clientSession = null;
+        HostSessions.Clear();
+        LastKeyNeeded.Clear();
     }
 
-    /// <summary>
-    /// The game passes its own host id, not the sender's, when it delivers a client's message,
-    /// so every client payload carries the sender's client id ("cid").
-    /// </summary>
+    /// <summary>Encrypted once a session exists. Without one, only the key exchange is sent.</summary>
     public static void SendToHost(JObject payload)
     {
-        payload["cid"] = NetworkManager.LocalClientId.ToString();
-        Send(payload, null);
+        if (_clientSession != null) Send(_clientSession.Seal(payload), null);
+        else if (IsKeyExchange(payload)) Send(payload, null);
     }
 
-    public static void SendToClient(long connectionId, JObject payload) => Send(payload, connectionId);
+    public static void SendToClient(long connectionId, JObject payload)
+    {
+        if (HostSessions.TryGetValue(connectionId, out var session)) Send(session.Seal(payload), connectionId);
+        else if (IsKeyExchange(payload)) Send(payload, connectionId);
+    }
 
     private static void Send(JObject payload, long? connectionId)
     {
@@ -188,9 +256,3 @@ internal static class WriteMessageTypePatch
     }
 }
 
-// Records which connection a message came from, so the host knows which player sent it.
-[HarmonyPatch(typeof(NetworkBase), nameof(NetworkBase.DeserializeReceivedData))]
-internal static class DeserializeReceivedDataPatch
-{
-    private static void Prefix(long hostId) => SuitAiNetMessage.CurrentSender = hostId;
-}

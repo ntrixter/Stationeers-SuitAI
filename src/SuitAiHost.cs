@@ -16,8 +16,9 @@ internal static class SuitAiHost
 {
     private sealed class Player
     {
-        public long Connection;
-        public ulong ClientId;
+        public Sender Sender;
+        public long Connection => Sender.Key;
+        public ulong SteamId;
         public string Name;
         public SuitAiController Ai;
         public bool Dirty = true;
@@ -26,7 +27,7 @@ internal static class SuitAiHost
         public readonly Dictionary<ChatEntry, int> Sent = new Dictionary<ChatEntry, int>();
     }
 
-    private static readonly Dictionary<long, Player> Players = new Dictionary<long, Player>();
+    private static readonly Dictionary<Sender, Player> Players = new Dictionary<Sender, Player>();
     private static float _nextSend, _nextCheck;
 
     public static int PlayerCount => Players.Count;
@@ -40,17 +41,20 @@ internal static class SuitAiHost
         }
 
         SuitAiNet.Pump(Handle);
+        SuitAiAccess.Tick();
 
         float now = Time.realtimeSinceStartup;
         if (now >= _nextCheck)
         {
             _nextCheck = now + 1f;
+            SuitAiNet.ForgetHostSessions(k => NetworkBase.Clients.Any(c => c.connectionId == k));
             foreach (var p in Players.Values.ToList())
             {
-                if (NetworkBase.Clients.Any(c => c.connectionId == p.Connection)) continue;
-                Log.Info($"Remote player {p.Name} left; stopping their Suit AI.");
+                bool present = NetworkBase.Clients.Any(c => c.connectionId == p.Connection);
+                if (present && SuitAiAccess.Check(p.Sender) == SuitAiAccess.State.Allowed) continue;
+                Log.Info($"Remote player {p.Name} {(present ? "lost access" : "left")}; stopping their Suit AI.");
                 p.Ai.Dispose();
-                Players.Remove(p.Connection);
+                Players.Remove(p.Sender);
             }
         }
 
@@ -66,31 +70,41 @@ internal static class SuitAiHost
     {
         foreach (var p in Players.Values) p.Ai.Dispose();
         Players.Clear();
+        SuitAiAccess.Shutdown();
         SuitAiNet.Clear();
     }
 
-    private static void Handle(long _, JObject o)
+    private static void Handle(Sender from, JObject o)
     {
-        // The sender is identified by the client id in the payload (see SuitAiNet.SendToHost).
-        if (!ulong.TryParse((string)o["cid"], out var clientId))
+        // The sender comes from the transport (see PacketSender), never from the payload.
+        if (!from.Known)
         {
-            Log.Warn("Suit AI message without a client id ignored.");
+            Log.Warn("Suit AI message from an unidentified sender ignored.");
             return;
         }
-        var client = NetworkBase.Clients.FirstOrDefault(c => c.ClientId == clientId);
-        if (client == null)
+        var client = NetworkBase.Clients.FirstOrDefault(c => c.connectionId == from.Key);
+        if (client == null || client.state != ClientState.Ready) return; // still joining; they retry
+
+        var op = (string)o["op"];
+        if (op == "key")
         {
-            Log.Warn($"Suit AI message from unknown client {clientId} ignored.");
+            SuitAiNet.AcceptClientKey(from, o); // plain text; everything after this is encrypted
             return;
         }
-        var p = GetPlayer(client.connectionId);
-        if (p == null)
+        if (op == "auth")
         {
-            Log.Info($"Suit AI message from {client.name} ignored: still joining ({client.state}).");
+            SuitAiAccess.HandleAuth(from, o, client.name);
             return;
         }
+        if (SuitAiAccess.Check(from) != SuitAiAccess.State.Allowed)
+        {
+            SuitAiAccess.SendState(from);
+            return;
+        }
+
+        var p = GetPlayer(from, SuitAiAccess.Get(from), client.name);
         var ai = p.Ai;
-        switch ((string)o["op"])
+        switch (op)
         {
             case "hello":
                 p.SentSessionId = null; // full resend
@@ -118,26 +132,24 @@ internal static class SuitAiHost
         p.Dirty = true;
     }
 
-    private static Player GetPlayer(long connection)
+    // Only called for an allowed connection, so conn carries a Steam ID verified by Steam.
+    private static Player GetPlayer(Sender from, SuitAiAccess.Conn conn, string gameName)
     {
-        if (Players.TryGetValue(connection, out var p)) return p;
-        var client = NetworkBase.Clients.FirstOrDefault(c => c.connectionId == connection);
-        // Ignore players who are still joining; they say hello again once in the world.
-        if (client == null || client.state != ClientState.Ready) return null;
+        if (Players.TryGetValue(from, out var p)) return p;
 
-        var dir = Path.Combine(SuitAiConfig.DataDir, "players", client.ClientId.ToString());
+        var dir = Path.Combine(SuitAiConfig.DataDir, "players", conn.SteamId.ToString());
         Directory.CreateDirectory(dir);
         p = new Player
         {
-            Connection = connection,
-            ClientId = client.ClientId,
-            Name = client.name,
+            Sender = from,
+            SteamId = conn.SteamId,
+            Name = string.IsNullOrEmpty(conn.SteamName) ? gameName : conn.SteamName,
             Ai = new SuitAiController(dir, false),
         };
         var player = p;
         p.Ai.ContentChanged += () => player.Dirty = true;
-        Players[connection] = p;
-        Log.Info($"Remote player {p.Name} ({p.ClientId}) connected to Suit AI.");
+        Players[from] = p;
+        Log.Info($"Remote player {p.Name} ({p.SteamId}, {from}) connected to Suit AI.");
         return p;
     }
 

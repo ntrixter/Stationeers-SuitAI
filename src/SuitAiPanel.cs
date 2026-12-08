@@ -48,6 +48,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private TextMeshProUGUI _fiveText, _sevenText;
     private RectTransform _hud;
     private TextMeshProUGUI _hudText;
+    private RectTransform _accessBar;
+    private int _accessVersion = -1;
     private Vector2? _savedPos, _savedSize;
     private float _k = 1f; // spacing scale relative to the game font size
 
@@ -125,7 +127,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         if (_wasBusy && !_ai.Busy && !_open) _unseenReply = true;
         _wasBusy = _ai.Busy;
 
-        if (_built && !_canvasGo) { _built = false; _open = false; _views.Clear(); _viewSession = null; }
+        if (_built && !_canvasGo) { _built = false; _open = false; _views.Clear(); _viewSession = null; _accessVersion = -1; }
         if (!_built && InGame()) TryBuild();
 
         bool pressed;
@@ -145,6 +147,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         }
 
         if (!_built) return;
+        if (_accessVersion != SuitAiAccess.Version) RebuildAccess();
         UpdateHud();
         if (!_open) return;
 
@@ -322,6 +325,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         BuildTitleBar(k);
         BuildToolbar(k);
         BuildUsage(k);
+        BuildAccess(k);
         BuildBody(k);
         BuildInput(k);
         BuildResizeHandle(k);
@@ -454,6 +458,45 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
         text = Ui.Text(row, "no data yet", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft, false, "UsageText");
         Ui.Layout(text, prefW: 230 * k);
+    }
+
+    // Host only: one row per joining player waiting for Suit AI access.
+    private void BuildAccess(float k)
+    {
+        _accessBar = Ui.Rect("Access", _window);
+        Ui.Column(_accessBar, 8 * k);
+        Ui.Layout(_accessBar, flexH: 0);
+        _accessBar.gameObject.SetActive(false);
+    }
+
+    private void RebuildAccess()
+    {
+        _accessVersion = SuitAiAccess.Version;
+        if (!_accessBar) return;
+        foreach (Transform child in _accessBar) Destroy(child.gameObject);
+        var waiting = SuitAiNet.IsHost ? SuitAiAccess.Waiting.ToList() : new List<SuitAiAccess.Conn>();
+        _accessBar.gameObject.SetActive(waiting.Count > 0);
+        float k = _k;
+        float h = GameStyle.BodySize * 2f;
+        foreach (var c in waiting)
+        {
+            var conn = c;
+            var card = Ui.Rect("Request", _accessBar);
+            Ui.Panel(card, GameStyle.FieldSprite, Color.Lerp(GameStyle.Accent, Color.black, 0.72f));
+            Ui.Row(card, 10 * k, new RectOffset((int)(16 * k), (int)(16 * k), (int)(8 * k), (int)(8 * k)), TextAnchor.MiddleLeft, false);
+            Ui.Layout(card, minH: h + 16 * k, prefH: h + 16 * k);
+            var steamName = string.IsNullOrEmpty(c.SteamName) ? "" : Ui.Escape(c.SteamName);
+            var gameName = Ui.Escape(c.GameName ?? "");
+            var who = steamName.Length > 0 && steamName != gameName ? $"{steamName} <color=#9AA3B2>(in game: {gameName})</color>" : (steamName.Length > 0 ? steamName : gameName);
+            var label = Ui.Text(card, $"{who}  <color=#9AA3B2>Steam {c.SteamId}</color>\nwants to use your Suit AI", GameStyle.SmallSize, new Color(1f, 0.87f, 0.7f));
+            Ui.Layout(label, flexW: 1);
+            var accept = Ui.Button(card, "Accept", () => SuitAiAccess.Accept(conn, false), Ui.Tone.Accent);
+            accept.Layout.preferredWidth = 140 * k; accept.Layout.preferredHeight = h;
+            var always = Ui.Button(card, "Always", () => SuitAiAccess.Accept(conn, true), Ui.Tone.Blue);
+            always.Layout.preferredWidth = 130 * k; always.Layout.preferredHeight = h;
+            var deny = Ui.Button(card, "Deny", () => SuitAiAccess.Deny(conn), Ui.Tone.Danger);
+            deny.Layout.preferredWidth = 120 * k; deny.Layout.preferredHeight = h;
+        }
     }
 
     private void BuildBody(float k)
@@ -679,7 +722,12 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     {
         string text = null;
         var key = SuitAiConfig.Hotkey.Value.ToString();
-        if (!_open)
+        var waiting = SuitAiNet.IsHost ? SuitAiAccess.Waiting.FirstOrDefault() : null;
+        if (!_open && waiting != null)
+        {
+            text = $"<color=#FFA040>{Dot}</color>  Suit AI  ·  {Ui.Escape(waiting.SteamName ?? waiting.GameName)} wants access  ·  {key}";
+        }
+        else if (!_open)
         {
             if (_ai.PendingApprovals > 0) text = $"<color=#FFA040>{Dot}</color>  Suit AI  ·  approval needed  ·  {key}";
             else if (_ai.Busy) text = $"<color=#6FC3FF>{Dot}</color>  Suit AI  ·  working…";

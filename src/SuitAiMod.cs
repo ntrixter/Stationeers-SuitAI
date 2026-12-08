@@ -13,7 +13,7 @@ public sealed class SuitAiMod : ModBehaviour
 {
     public const string ModId = "com.local.suitai";
     public const string DisplayName = "Suit AI";
-    public const string Version = "0.1.0";
+    public const string Version = "0.2.0";
 
     public override void OnLoaded(ContentHandler contentHandler)
     {
@@ -21,7 +21,7 @@ public sealed class SuitAiMod : ModBehaviour
         try
         {
             SuitAiConfig.Load();
-            new Harmony(ModId).PatchAll(typeof(SuitAiMod).Assembly);
+            PatchEach(new Harmony(ModId));
             var host = new GameObject("SuitAI");
             DontDestroyOnLoad(host);
             host.AddComponent<SuitAiPanel>();
@@ -31,6 +31,20 @@ public sealed class SuitAiMod : ModBehaviour
         {
             Log.Error("Failed to initialise", e);
         }
+    }
+
+    // Patch class by class, so one patch broken by a game update cannot stop the rest of the mod.
+    private static void PatchEach(Harmony harmony)
+    {
+        foreach (var type in AccessTools.GetTypesFromAssembly(typeof(SuitAiMod).Assembly))
+        {
+            if (type.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0) continue;
+            try { harmony.CreateClassProcessor(type).Patch(); }
+            catch (Exception e) { Log.Error("Patch failed: " + type.Name, e); }
+        }
+        Log.Info(PacketSender.Hooked
+            ? "Network sender hook active (Steam P2P and IP)."
+            : "Network sender hook NOT active: remote players cannot use this host's Suit AI.");
     }
 }
 
@@ -54,6 +68,9 @@ public static class SuitAiConfig
     public static ConfigEntry<float> UiScale;
     public static ConfigEntry<bool> ShowSteps;
     public static ConfigEntry<string> FontName;
+    public static ConfigEntry<string> AllowedSteamIds;
+    public static ConfigEntry<string> RemoteFileTypes;
+    public static ConfigEntry<string> SharedNotesDir;
 
     public static string DataDir { get; private set; }
 
@@ -77,6 +94,15 @@ public static class SuitAiConfig
         ShowSteps = File.Bind("Appearance", "ShowSteps", true, "Show Claude's tool steps (the blue lines) in the chat.");
         FontName = File.Bind("Appearance", "FontName", "",
             "Name of a game font to use for the panel. Empty = auto. Available names are logged at startup.");
+
+        AllowedSteamIds = File.Bind("Multiplayer", "AllowedSteamIds", "",
+            "Steam IDs (comma separated) that may use your Suit AI when they join, without asking. ALWAYS in the panel adds to this list. Everyone else needs ACCEPT on each join.");
+
+        RemoteFileTypes = File.Bind("Multiplayer", "RemoteFileTypes", ".md, .txt, .ic10, .csv, .json",
+            "File types a joining player's Suit AI may save in their workspace (BepInEx\\config\\SuitAI\\players\\<steamid>\\workspace).");
+
+        SharedNotesDir = File.Bind("Multiplayer", "SharedNotesDir", "",
+            "Your device notes folder, shared with joining players' Suit AI (they can read it and save .md files there). Empty = not shared.");
 
         DataDir = Path.Combine(Paths.ConfigPath, "SuitAI");
         Directory.CreateDirectory(DataDir);
