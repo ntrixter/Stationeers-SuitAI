@@ -13,17 +13,13 @@ public sealed class SuitAiMod : ModBehaviour
 {
     public const string ModId = "com.local.suitai";
     public const string DisplayName = "Suit AI";
-    public const string Version = "0.5.1";
-
-    /// <summary>AppDomain data key naming the copy that started. Other copies look for this field to see that they have the check.</summary>
-    public const string LoadGuardKey = "SuitAI.LoadedFrom";
+    public const string Version = "0.5.2";
 
     public override void OnLoaded(ContentHandler contentHandler)
     {
         base.OnLoaded(contentHandler);
         try
         {
-            if (!ClaimLoad()) return;
             SuitAiConfig.Load();
             PatchEach(new Harmony(ModId));
             var host = new GameObject("SuitAI");
@@ -35,40 +31,6 @@ public sealed class SuitAiMod : ModBehaviour
         {
             Log.Error("Failed to initialise", e);
         }
-    }
-
-    // Two copies of Suit AI (e.g. a hand-copied mods\SuitAI and a LaunchPad repo install) would patch the game twice.
-    // Both copies' message-type patches then read a byte each, so every network message is misread and joining fails.
-    // Only one copy may start. LaunchPad loads every mod assembly before it starts any of them, so all copies are visible here.
-    private static bool ClaimLoad()
-    {
-        var me = typeof(SuitAiMod).Assembly;
-        var here = Where(me);
-        var started = AppDomain.CurrentDomain.GetData(LoadGuardKey) as string;
-        if (started != null)
-        {
-            Log.Error($"Suit AI is installed twice. Using the copy in {started}; not starting the copy in {here}. Delete one of them.");
-            return false;
-        }
-
-        // Copies older than 0.5.1 have no check and start anyway, so this copy steps aside for them.
-        foreach (var other in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            if (other == me || other.GetName().Name != me.GetName().Name) continue;
-            if (other.GetType("SuitAI.SuitAiMod")?.GetField(nameof(LoadGuardKey)) != null) continue;
-            Log.Error($"Suit AI is installed twice. An older copy in {Where(other)} starts on its own, so the copy in {here} " +
-                      "is not started. Delete the older copy (usually Documents\\My Games\\Stationeers\\mods\\SuitAI).");
-            return false;
-        }
-
-        AppDomain.CurrentDomain.SetData(LoadGuardKey, here);
-        return true;
-    }
-
-    private static string Where(System.Reflection.Assembly a)
-    {
-        try { return string.IsNullOrEmpty(a.Location) ? a.FullName : Path.GetDirectoryName(a.Location); }
-        catch { return a.FullName; }
     }
 
     // Patch class by class, so one patch broken by a game update cannot stop the rest of the mod.
