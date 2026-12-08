@@ -31,9 +31,15 @@ internal sealed class CryptoSession
     /// <summary>Client side: a new RSA key pair. Its public half goes to the host.</summary>
     public static RSA NewClientKey()
     {
-        var rsa = RSA.Create();
-        rsa.KeySize = 2048;
-        rsa.ExportParameters(false); // forces generation now, off the main thread
+        // Size given to the constructor: on the game's Mono runtime, setting KeySize after
+        // RSA.Create() keeps the default 1024-bit key.
+        var rsa = new RSACryptoServiceProvider(2048);
+        var bits = rsa.ExportParameters(false).Modulus.Length * 8; // forces generation now, off the main thread
+        if (bits < 2048)
+        {
+            rsa.Dispose();
+            throw new CryptographicException($"RSA key is {bits} bits, need 2048.");
+        }
         return rsa;
     }
 

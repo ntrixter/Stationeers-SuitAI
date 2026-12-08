@@ -30,6 +30,7 @@ internal sealed class RemoteSuitAi : ISuitAi
 
     // Encryption: an RSA key pair for this join; the host answers with session keys (see CryptoSession).
     private Task<System.Security.Cryptography.RSA> _rsaTask;
+    private bool _rsaFailLogged;
     private System.Security.Cryptography.RSA _rsa;
     private float _nextKey;
 
@@ -127,7 +128,12 @@ internal sealed class RemoteSuitAi : ISuitAi
         if (_rsa != null) return;
         if (_rsaTask == null) { _rsaTask = Task.Run(CryptoSession.NewClientKey); return; }
         if (!_rsaTask.IsCompleted) return;
-        if (_rsaTask.IsFaulted) { Log.Error("Could not make an encryption key", _rsaTask.Exception); return; }
+        if (_rsaTask.IsFaulted)
+        {
+            if (!_rsaFailLogged) Log.Error("Could not make an encryption key", _rsaTask.Exception?.GetBaseException());
+            _rsaFailLogged = true;
+            return;
+        }
         _rsa = _rsaTask.Result;
     }
 
