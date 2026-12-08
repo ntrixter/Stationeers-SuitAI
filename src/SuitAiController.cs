@@ -233,6 +233,7 @@ public sealed class SuitAiController : ISuitAi
         string mcpConfig, settings, prompt;
         try
         {
+            StationpediaDump.Write(force: false);
             mcpConfig = WriteMcpConfig();
             settings = WriteSettings();
             prompt = EnsurePromptFile();
@@ -255,6 +256,7 @@ public sealed class SuitAiController : ISuitAi
             "--tools", "Read,Glob,Grep,Edit,Write,Bash,WebSearch,WebFetch",
             "--settings", settings,
             "--append-system-prompt-file", prompt,
+            "--add-dir", StationpediaDump.Dir,
         };
         if (!string.IsNullOrEmpty(Active.Effort)) { args.Add("--effort"); args.Add(Active.Effort); }
         if (mcpConfig != null)
@@ -327,12 +329,13 @@ public sealed class SuitAiController : ISuitAi
     {
         // "ask" beats any "allow" in the user's own settings, so writes always reach the panel.
         // Every Bash call is asked too; GitGuard then decides (git only).
+        // Edit and Write are asked so the panel can block the read-only Stationpedia folder.
         var settings = new JObject
         {
             ["permissions"] = new JObject
             {
                 ["allow"] = new JArray("mcp__stationeers", "Read", "Glob", "Grep", "WebSearch", "WebFetch"),
-                ["ask"] = new JArray(WriteTools.Append("Bash").Cast<object>().ToArray()),
+                ["ask"] = new JArray(WriteTools.Concat(new[] { "Bash", "Edit", "Write" }).Cast<object>().ToArray()),
             }
         };
         var path = Path.Combine(SuitAiConfig.DataDir, "settings.json");
@@ -344,7 +347,7 @@ public sealed class SuitAiController : ISuitAi
     {
         // The file is user-editable. It is only rewritten while it still carries a default marker
         // from an older version; delete the first line to keep your own edits.
-        const string marker = "<!-- suit-ai default prompt v7 -->";
+        const string marker = "<!-- suit-ai default prompt v8 -->";
         var path = Path.Combine(SuitAiConfig.DataDir, "suit-ai-prompt.md");
         var existing = File.Exists(path) ? File.ReadAllText(path) : null;
         bool isOldDefault = existing != null && existing.StartsWith("<!-- suit-ai default prompt") && !existing.StartsWith(marker);
@@ -365,8 +368,16 @@ Accuracy:
 - Read live values with the stationeers tools before quoting them. Never guess a value.
 - If you do not know or cannot check, say so in one sentence.
 
+Stationpedia:
+- The game's own Stationpedia is saved as text files in " + StationpediaDump.Dir + @". One file per page, plus index.md listing every page title, file and prefab hash.
+- Pages cover devices, items, gases, reagents, logic types and guides: description, logic types and access, slots, modes, connections, power, how to build, recipes and what uses it.
+- For a question about what a device or item is or does, its logic types, slots, power or how to build it, check the Stationpedia first: Grep index.md (or the folder) for the name or prefab hash, then Read the page file.
+- The Stationpedia folder is read-only. Never edit, create or delete files there; such writes are blocked. Do not copy whole pages elsewhere.
+- To keep information about a device (a quirk, a figure from the Stationpedia, a live measurement), write it to the device notes that the working directory's CLAUDE.md points to, following their rules. Tag facts taken from the Stationpedia with [stationpedia].
+- Stationpedia pages show the game's defaults. For values on the player's network, read them live with the stationeers tools.
+
 Web:
-- When the game tools and local notes do not answer a question about Stationeers (recipes, mechanics, IC10 instructions, device behaviour), use WebSearch, then WebFetch to read the best result, such as the Stationeers wiki, Steam guides or Reddit.
+- When the game tools, the Stationpedia and local notes do not answer a question about Stationeers (recipes, mechanics, IC10 instructions, device behaviour), use WebSearch, then WebFetch to read the best result, such as the Stationeers wiki, Steam guides or Reddit.
 - Game versions change things. Prefer recent sources, and trust live game values over web pages.
 - Keep the answer short. Name the source site in a few words only if it matters.
 
@@ -538,6 +549,14 @@ Git:
         }
         else if (tool == "Edit" || tool == "Write")
         {
+            // The Stationpedia dump is read-only, even with Auto approval.
+            if (StationpediaDump.Contains((string)input["file_path"]))
+            {
+                const string why = "The Stationpedia folder is read-only. Save device information to the device notes instead.";
+                RespondPermission(requestId, input, false, "Blocked by Suit AI: " + why);
+                Add(EntryKind.Error, $"Blocked: {ToolLabel(tool)} {Trim(Compact(input), 140)}\n{why}");
+                return;
+            }
             modRepo = GitGuard.IsInModRepo((string)input["file_path"]);
         }
 
