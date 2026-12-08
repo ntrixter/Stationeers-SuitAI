@@ -1,7 +1,13 @@
 # Installing Suit AI on a joining player's PC
 
-This sets up a PC that joins a host's game and uses the host's Suit AI.
-The joining PC does not need Claude Code. Claude runs on the host.
+This sets up a PC that joins a host's game. In the Suit AI panel (F6) the joining player picks:
+
+- **MY PC**: their own Claude Code on this PC, on their own Claude account and usage, with their own notes.
+  Its game tools reach the host's game through Suit AI. No extra port and no permission from the host.
+- **HOST PC**: the host's Claude, on the host's account. The host must turn on host mode for this player.
+  This PC does not need Claude Code for HOST PC.
+
+The host and every joining player need the same Suit AI version (0.3.0) and the same StationMCP version.
 
 Close Stationeers before each step.
 
@@ -37,7 +43,7 @@ The host currently runs:
 
 | Mod | Needed on the joining PC |
 |---|---|
-| StationMCP | Yes (adds the gateway device) |
+| StationMCP | Yes (adds the gateway device; Suit AI also takes its sidecar from it) |
 | Slot Configuration Cartridge | Yes (adds an item) |
 | IC10 Editor | Optional |
 | Beef's SEGI Plus | Optional (graphics) |
@@ -45,23 +51,42 @@ The host currently runs:
 
 ## 5. Suit AI
 
-1. Copy the host's `Documents\My Games\Stationeers\mods\SuitAI` folder to the same place on this PC:
-   `C:\Users\<you>\Documents\My Games\Stationeers\mods\SuitAI`
-   It must contain `About\About.xml` and `SuitAI.dll` directly, not inside another `SuitAI` folder.
-2. Start the game. In the LaunchPad mod list, check that Suit AI 0.2.0 is listed and enabled.
+1. Get `SuitAI.zip` from the host (`Documents\My Games\Stationeers\mods\SuitAI.zip` on the host's PC)
+   and extract it into `C:\Users\<you>\Documents\My Games\Stationeers\mods\`.
+   You should get `mods\SuitAI\About\About.xml` and `mods\SuitAI\SuitAI.dll`, not a `SuitAI` folder inside another one.
+2. Start the game. In the LaunchPad mod list, check that Suit AI 0.3.0 is listed and enabled.
 
-## 6. Test
+## 6. Claude Code (only for MY PC)
+
+1. Install Claude Code: https://claude.com/claude-code
+2. Sign in once: open PowerShell, run `claude`, type `/login` and finish in the browser.
+   Do this again if Suit AI ever shows "OAuth session expired".
+
+Nothing else to set up. Suit AI finds the StationMCP sidecar inside the StationMCP mod and unpacks it
+to `%LOCALAPPDATA%\SuitAI\StationMCP\<version>` the first time.
+If Claude Code is installed, Suit AI starts in MY PC mode; otherwise in HOST PC mode.
+
+## 7. Test
 
 1. Host: load the save and open it to multiplayer.
-2. Joining PC: join by Steam (friends list), then later by IP.
-3. Joining PC: press F6. The banner goes CONNECTING, then CHECKING STEAM ID, then WAITING FOR HOST TO ACCEPT.
-4. Host: the HUD shows "<name> wants access · F6". Open the panel and press Accept (this session only)
-   or Always (adds the Steam ID to `AllowedSteamIds`).
-5. Joining PC: ask Suit AI something about the station. Then check the limits:
+2. Joining PC: join by Steam (friends list) or by IP.
+3. Joining PC: press F6. The status line shows the mode.
+   - **MY PC**: ask about a device on the host's station. Claude's game tools should answer from the host's game.
+   - **HOST PC** (press the MY PC button to switch): send a message. The banner goes CHECKING STEAM ID, then
+     WAITING FOR HOST TO ACCEPT.
+4. Host: the HUD shows "<name> wants access · F6". Open the panel and use the request bar or PLAYERS:
+   This join, Always (adds the Steam ID to `AllowedSteamIds`) or Deny.
+   PLAYERS also turns host mode on or off for any player, online or offline.
+5. Joining PC in HOST PC mode: check the limits.
    - Ask it to read `C:\Windows\win.ini`. It should be refused.
    - Ask it to save a `.md` note. It should go to its own player folder on the host.
-6. If something fails, send both PCs' `<game folder>\BepInEx\LogOutput.log`.
-   The host log should say the network sender hook is active.
+6. If the banner says HOST HAS SUIT AI x, YOU HAVE y, the two PCs have different Suit AI versions.
+7. If something fails, send both PCs' `%USERPROFILE%\AppData\LocalLow\Rocketwerkz\rocketstation\Player.log`
+   (Suit AI's lines start with `[SuitAI]`). The host log should say the network sender hook is active.
 
-Using Suit AI solo on this PC (not joined to a host) needs Claude Code installed and signed in
-(`claude auth login`), like the host.
+## Dedicated servers
+
+On a dedicated server nobody is at the panel, so HOST PC works only for Steam IDs listed in
+`AllowedSteamIds` in the server's `BepInEx\config\com.local.suitai.cfg`. MY PC needs nothing.
+Suit AI starts its own unlisted Steam game server there to check players' Steam IDs.
+Windows dedicated servers only.

@@ -1130,6 +1130,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
                 continue;
             }
 
+            var ver = conn != null ? SuitAiNet.ClientVersion(conn.Sender.Key) : null;
+            if (ver != null && ver != SuitAiMod.Version) where += $"  ·  <color=#FFA040>Suit AI {Ui.Escape(ver)}, update needed</color>";
             var label = Ui.Text(row, $"{name}  <color=#8A93A3>Steam {id}</color>\n<size=75%><color=#8A93A3>{where}  ·  host mode </color>{mode}</size>",
                 GameStyle.SmallSize, GameStyle.TextColor, TextAlignmentOptions.MidlineLeft);
             Ui.Layout(label, flexW: 1);
@@ -1167,7 +1169,9 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         {
             if (verifiedConns.Contains(client.connectionId)) continue;
             var c = SuitAiAccess.ForConnection(client.connectionId);
-            string why = c == null ? "no Suit AI, or not linked yet"
+            var v = SuitAiNet.ClientVersion(client.connectionId);
+            string why = v != null && v != SuitAiMod.Version ? $"Suit AI {v}, update needed (you have {SuitAiMod.Version})"
+                : c == null ? "no Suit AI, or not linked yet"
                 : c.State == SuitAiAccess.State.Verifying ? "checking Steam ID"
                 : c.State == SuitAiAccess.State.Failed ? "Steam check failed: " + (c.Reason ?? "") : "not verified";
             var t = Ui.Text(_listContent, $"{Ui.Escape(client.name ?? "player")}  <color=#8A93A3>online  ·  {Ui.Escape(why)}</color>", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft);

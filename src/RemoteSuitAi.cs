@@ -39,6 +39,11 @@ internal sealed class RemoteSuitAi : ISuitAi
     // Game tools for this PC's own Claude, relayed to the host's game.
     private readonly McpGuestPipe _relay = new McpGuestPipe();
 
+    // The host's Suit AI version, from its key reply (null until then).
+    private string _hostVersion;
+    private bool VersionMismatch => _hostVersion != null && _hostVersion != SuitAiMod.Version;
+    private string VersionText => $"HOST HAS SUIT AI {_hostVersion.ToUpperInvariant()}, YOU HAVE {SuitAiMod.Version}";
+
     // Host mode was asked for in this join (asked again only when the player chooses HOST PC or sends a message).
     private bool _askedHost;
 
@@ -58,6 +63,7 @@ internal sealed class RemoteSuitAi : ISuitAi
     {
         get
         {
+            if (VersionMismatch) return VersionText;
             if (_connected && _access == "allowed") return "HOST PC";
             if (_noTicket) return "NO STEAM TICKET";
             if (_rsaTask != null && _rsaTask.IsFaulted) return "ENCRYPTION UNAVAILABLE";
@@ -89,13 +95,16 @@ internal sealed class RemoteSuitAi : ISuitAi
         get
         {
             if (_rsaTask != null && _rsaTask.IsFaulted) return "MY PC  ·  NO LINK TO HOST (ENCRYPTION UNAVAILABLE)";
+            if (VersionMismatch) return "MY PC  ·  " + VersionText;
             if (SuitAiNet.ClientEncrypted) return "MY PC";
             return !_heardHost && Time.realtimeSinceStartup - _started > 30f ? "MY PC  ·  HOST HAS NO SUIT AI (NO GAME TOOLS)" : "MY PC  ·  LINKING TO HOST";
         }
     }
 
     private string RelayDownReason =>
-        !_heardHost && Time.realtimeSinceStartup - _started > 30f
+        VersionMismatch
+            ? $"The host has Suit AI {_hostVersion} and you have {SuitAiMod.Version}. Both need the same version for game tools to reach the host's game."
+            : !_heardHost && Time.realtimeSinceStartup - _started > 30f
             ? "The host does not have the Suit AI mod (or an older version), so game tools cannot reach their game."
             : "Suit AI is still linking to the host's game. Try again in a few seconds.";
 
@@ -134,7 +143,7 @@ internal sealed class RemoteSuitAi : ISuitAi
             if (_rsa != null && now >= _nextKey && (_heardHost || now - _started < 30f))
             {
                 _nextKey = now + 3f;
-                SuitAiNet.SendToHost(new JObject { ["op"] = "key", ["v"] = 3, ["pub"] = CryptoSession.PublicKeyJson(_rsa) });
+                SuitAiNet.SendToHost(new JObject { ["op"] = "key", ["v"] = 3, ["mv"] = SuitAiMod.Version, ["pub"] = CryptoSession.PublicKeyJson(_rsa) });
             }
         }
         // Then send the Steam ticket (encrypted) until the host answers. After a refusal, retry a few times
@@ -164,7 +173,7 @@ internal sealed class RemoteSuitAi : ISuitAi
                 case "mcp-r": _relay.Complete((int?)o["id"] ?? 0, (string)o["r"]); break;
             }
         });
-        _relay.Pump(SuitAiNet.ClientEncrypted, RelayDownReason);
+        _relay.Pump(SuitAiNet.ClientEncrypted && !VersionMismatch, RelayDownReason);
     }
 
     private void PollKey()
@@ -187,6 +196,9 @@ internal sealed class RemoteSuitAi : ISuitAi
         try { SuitAiNet.SetClientSession(CryptoSession.ClientAccept(_rsa, (string)o["k"])); }
         catch (Exception e) { Log.Warn("Bad key reply from host: " + e.Message); return; }
         _heardHost = true;
+        var hv = (string)o["mv"] ?? SuitAiNet.OlderVersion;
+        if (hv != _hostVersion && hv != SuitAiMod.Version) Log.Warn($"The host has Suit AI {hv}; you have {SuitAiMod.Version}. Both need the same version.");
+        _hostVersion = hv;
         _nextHello = 0; // send the Steam ticket now
         if (_access != "allowed") _access = "connecting";
     }

@@ -61,6 +61,12 @@ internal static class SuitAiNet
     private static readonly Dictionary<long, CryptoSession> HostSessions = new Dictionary<long, CryptoSession>();
     private static readonly Dictionary<long, float> LastKeyNeeded = new Dictionary<long, float>();
 
+    // Suit AI version each client reported in its key message (0.3.0+); missing = older.
+    private static readonly Dictionary<long, string> ClientVersions = new Dictionary<long, string>();
+    public const string OlderVersion = "older than 0.3.0";
+
+    public static string ClientVersion(long connectionId) => ClientVersions.TryGetValue(connectionId, out var v) ? v : null;
+
     // The only messages that travel in plain text: the key exchange itself.
     private static bool IsKeyExchange(JObject o)
     {
@@ -79,13 +85,18 @@ internal static class SuitAiNet
         try { session = CryptoSession.HostAccept(o["pub"] as JObject ?? new JObject(), out sealedKeys); }
         catch (Exception e) { Log.Warn($"Bad key from {from}: {e.Message}"); return false; }
         HostSessions[from.Key] = session;
-        Send(new JObject { ["op"] = "key", ["k"] = sealedKeys }, from.Key);
+        var mv = (string)o["mv"] ?? OlderVersion;
+        if (ClientVersion(from.Key) != mv && mv != SuitAiMod.Version)
+            Log.Warn($"Player via {from} has Suit AI {mv}; this host has {SuitAiMod.Version}. They need the same version.");
+        ClientVersions[from.Key] = mv;
+        Send(new JObject { ["op"] = "key", ["k"] = sealedKeys, ["mv"] = SuitAiMod.Version }, from.Key);
         return true;
     }
 
     public static void ForgetHostSessions(Func<long, bool> keep)
     {
         foreach (var k in new List<long>(HostSessions.Keys)) if (!keep(k)) { HostSessions.Remove(k); LastKeyNeeded.Remove(k); }
+        foreach (var k in new List<long>(ClientVersions.Keys)) if (!keep(k)) ClientVersions.Remove(k);
     }
 
     public static bool IsHost => NetworkManager.IsServer;
@@ -167,6 +178,7 @@ internal static class SuitAiNet
         _clientSession = null;
         HostSessions.Clear();
         LastKeyNeeded.Clear();
+        ClientVersions.Clear();
     }
 
     /// <summary>Encrypted once a session exists. Without one, only the key exchange is sent.</summary>
