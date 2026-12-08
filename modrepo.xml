@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModRepo
+  >
+  <ModVersion
+      ModID="com.local.suitai"
+      Version="0.5.0"
+      Name="Suit AI"
+      Author="ntrixter"
+      Url="https://github.com/ntrixter/Stationeers-SuitAI/releases/download/v0.5.0/SuitAI-0.5.0.zip"
+      Digest="sha256:d023237a93fd161e22ba1ddf99086f8315bb7aebb06adb673082de9bd5e387cd"
+  />
+</ModRepo
+>
