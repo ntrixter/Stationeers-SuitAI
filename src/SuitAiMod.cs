@@ -71,6 +71,7 @@ public static class SuitAiConfig
     public static ConfigEntry<string> AllowedSteamIds;
     public static ConfigEntry<string> RemoteFileTypes;
     public static ConfigEntry<string> SharedNotesDir;
+    public static ConfigEntry<string> GuestClaude;
 
     public static string DataDir { get; private set; }
 
@@ -104,6 +105,10 @@ public static class SuitAiConfig
         SharedNotesDir = File.Bind("Multiplayer", "SharedNotesDir", "",
             "Your device notes folder, shared with joining players' Suit AI (they can read it and save .md files there). Empty = not shared.");
 
+        GuestClaude = File.Bind("Multiplayer", "GuestClaude", "Auto",
+            new ConfigDescription("When you join someone else's game: Mine = your own Claude Code on this PC (game tools reach the host's game through Suit AI). Host = the host's Claude (the host must allow you). Auto = Mine if Claude Code is installed here, else Host. The MY PC / HOST PC button in the panel sets this.",
+                new AcceptableValueList<string>("Auto", "Mine", "Host")));
+
         DataDir = Path.Combine(Paths.ConfigPath, "SuitAI");
         Directory.CreateDirectory(DataDir);
     }
@@ -112,6 +117,22 @@ public static class SuitAiConfig
     {
         get => string.Equals(WriteApproval.Value, "Auto", StringComparison.OrdinalIgnoreCase);
         set => WriteApproval.Value = value ? "Auto" : "Ask";
+    }
+
+    private static bool? _claudeFound;
+
+    /// <summary>As a joining player: true = use the host's Claude, false = this PC's own Claude.</summary>
+    public static bool UseHostClaude
+    {
+        get
+        {
+            var v = GuestClaude.Value ?? "Auto";
+            if (string.Equals(v, "Host", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(v, "Mine", StringComparison.OrdinalIgnoreCase)) return false;
+            _claudeFound ??= ResolveClaudePath() != null;
+            return !_claudeFound.Value;
+        }
+        set => GuestClaude.Value = value ? "Host" : "Mine";
     }
 
     public static string ResolveWorkingDirectory()

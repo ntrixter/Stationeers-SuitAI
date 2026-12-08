@@ -9,8 +9,10 @@ using UnityEngine;
 namespace SuitAI;
 
 /// <summary>
-/// Used when this game is a client of someone else's game. Claude runs on the host's PC; this mirrors
-/// the host's state for this player and forwards the panel's actions.
+/// Used when this game is a client of someone else's game. It always keeps the encrypted link to the host's
+/// Suit AI, proves this player's Steam ID, and relays StationMCP requests from this PC's own Claude
+/// (<see cref="McpGuestPipe"/>). In host mode ("HOST PC") Claude runs on the host's PC; this mirrors the
+/// host's state for this player and forwards the panel's actions.
 /// </summary>
 internal sealed class RemoteSuitAi : ISuitAi
 {
@@ -34,6 +36,12 @@ internal sealed class RemoteSuitAi : ISuitAi
     private System.Security.Cryptography.RSA _rsa;
     private float _nextKey;
 
+    // Game tools for this PC's own Claude, relayed to the host's game.
+    private readonly McpGuestPipe _relay = new McpGuestPipe();
+
+    // Host mode was asked for in this join (asked again only when the player chooses HOST PC or sends a message).
+    private bool _askedHost;
+
     public event Action ContentChanged;
 
     public SessionInfo Active => _active;
@@ -56,8 +64,9 @@ internal sealed class RemoteSuitAi : ISuitAi
             switch (_access)
             {
                 case "verifying": return "CHECKING STEAM ID";
+                case "verified": return "HOST MODE OFF";
                 case "pending": return "WAITING FOR HOST TO ACCEPT";
-                case "denied": return "HOST DENIED ACCESS";
+                case "denied": return "HOST DENIED HOST MODE";
                 case "failed": return "STEAM CHECK FAILED";
             }
             return !_heardHost && Time.realtimeSinceStartup - _started > 30f ? "HOST HAS NO SUIT AI" : "CONNECTING";
@@ -74,10 +83,43 @@ internal sealed class RemoteSuitAi : ISuitAi
         }
     }
 
+    /// <summary>For the panel in MY PC mode: the state of the game-tool link to the host.</summary>
+    public string RelayBanner
+    {
+        get
+        {
+            if (_rsaTask != null && _rsaTask.IsFaulted) return "MY PC  ·  NO LINK TO HOST (ENCRYPTION UNAVAILABLE)";
+            if (SuitAiNet.ClientEncrypted) return "MY PC";
+            return !_heardHost && Time.realtimeSinceStartup - _started > 30f ? "MY PC  ·  HOST HAS NO SUIT AI (NO GAME TOOLS)" : "MY PC  ·  LINKING TO HOST";
+        }
+    }
+
+    private string RelayDownReason =>
+        !_heardHost && Time.realtimeSinceStartup - _started > 30f
+            ? "The host does not have the Suit AI mod (or an older version), so game tools cannot reach their game."
+            : "Suit AI is still linking to the host's game. Try again in a few seconds.";
+
     public RemoteSuitAi()
     {
         _started = Time.realtimeSinceStartup;
         SuitAiNet.Clear();
+        try { _relay.Start(); }
+        catch (Exception e) { Log.Warn("MCP relay could not start: " + e.Message); }
+    }
+
+    /// <summary>The player chose HOST PC (true) or MY PC (false) in the panel.</summary>
+    public void SetUseHost(bool useHost)
+    {
+        SuitAiConfig.UseHostClaude = useHost;
+        if (useHost) { _askedHost = false; AskHostIfNeeded(); }
+        ContentChanged?.Invoke();
+    }
+
+    private void AskHostIfNeeded()
+    {
+        if (_askedHost || _access != "verified" || !SuitAiConfig.UseHostClaude) return;
+        _askedHost = true;
+        SuitAiNet.SendToHost(new JObject { ["op"] = "want-host" });
     }
 
     public void Update()
@@ -119,8 +161,10 @@ internal sealed class RemoteSuitAi : ISuitAi
                 case "key-needed": RestartKey(); break;
                 case "access": ApplyAccess(o); break;
                 case "state": if (_access == "allowed") Apply(o); break;
+                case "mcp-r": _relay.Complete((int?)o["id"] ?? 0, (string)o["r"]); break;
             }
         });
+        _relay.Pump(SuitAiNet.ClientEncrypted, RelayDownReason);
     }
 
     private void PollKey()
@@ -152,6 +196,7 @@ internal sealed class RemoteSuitAi : ISuitAi
     {
         _heardHost = true;
         SuitAiNet.SetClientSession(null);
+        _relay.FailAll("The link to the host's Suit AI restarted. Try again.");
         _nextKey = 0;
         _connected = false;
         _access = "connecting";
@@ -193,6 +238,7 @@ internal sealed class RemoteSuitAi : ISuitAi
             _connected = false;
             if (state == "failed" && was != "failed") Log.Warn("Host refused Suit AI access: " + _why);
             if (state != "failed") _authTries = 0;
+            if (state == "verified" && was == "verifying") AskHostIfNeeded();
         }
         if (was != state) ContentChanged?.Invoke();
     }
@@ -268,8 +314,9 @@ internal sealed class RemoteSuitAi : ISuitAi
         switch (_access)
         {
             case "verifying": return "The host is checking your Steam ID.";
+            case "verified": return (string.IsNullOrEmpty(_why) ? "Host mode is off for you." : _why) + " Send a message to ask the host again, or switch to MY PC to use your own Claude.";
             case "pending": return "Waiting for the host to accept you.";
-            case "denied": return "The host denied you access to their Suit AI.";
+            case "denied": return "The host denied you host mode" + (string.IsNullOrEmpty(_why) ? "." : ": " + _why) + " Switch to MY PC to use your own Claude.";
             case "failed": return "The host could not verify your Steam ID" + (string.IsNullOrEmpty(_why) ? "." : ": " + _why);
         }
         return "Not connected to the host's Suit AI. Both players need the Suit AI mod.";
@@ -288,6 +335,13 @@ internal sealed class RemoteSuitAi : ISuitAi
         if (!_connected || _access != "allowed")
         {
             if (_active == null) { _active = new SessionInfo { Id = "", Name = "Not connected", Log = new List<ChatEntry>() }; }
+            if (_access == "verified")
+            {
+                _askedHost = false;
+                AskHostIfNeeded();
+                LocalNote("Asked the host to let you use their Claude.");
+                return;
+            }
             Ready();
             return;
         }
@@ -330,6 +384,7 @@ internal sealed class RemoteSuitAi : ISuitAi
 
     public void Dispose()
     {
+        try { _relay.Dispose(); } catch (Exception e) { Log.Warn("MCP relay stop failed: " + e.Message); }
         try { _ticket?.Cancel(); } catch { }
         _ticket = null;
         try { _rsa?.Dispose(); } catch { }

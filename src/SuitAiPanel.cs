@@ -30,16 +30,18 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private bool _open, _built, _unseenReply, _wasBusy, _sendRequested, _forceScroll, _dirty, _listDirty;
     private float _anim;
 
-    private enum Popup { None, Sessions, Models, Effort }
+    private enum Popup { None, Sessions, Models, Effort, Players }
     private Popup _popup;
     private SessionInfo _renaming, _confirmDelete;
+    private ulong _confirmForget;
 
     // UI
     private GameObject _canvasGo;
     private RectTransform _window;
     private CanvasGroup _group;
     private TextMeshProUGUI _status;
-    private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _askBtn, _autoBtn, _sendBtn, _stepsBtn;
+    private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _askBtn, _autoBtn, _sendBtn, _stepsBtn, _modeBtn, _playersBtn;
+    private int _playersVersion = -1;
     private ScrollRect _chatScroll, _listScroll;
     private RectTransform _chatContent, _listContent;
     private TextMeshProUGUI _emptyHint;
@@ -110,7 +112,9 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             _remote = null;
         }
 
-        ISuitAi want = client && _remote != null ? _remote : _local;
+        // As a joining player: HOST PC shows the host's Claude; MY PC shows this PC's own Claude, whose game
+        // tools reach the host's game through the relay that _remote keeps running either way.
+        ISuitAi want = client && _remote != null && SuitAiConfig.UseHostClaude ? _remote : _local;
         if (want == _ai) return;
         _ai = want;
         _renaming = _confirmDelete = null;
@@ -122,7 +126,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         // Each step is isolated so one failure (logged once) cannot stop the hotkey or the panel.
         Guard("backend", PickBackend);
         Guard("host relay", SuitAiHost.Update);
-        Guard("update", () => _ai.Update());
+        Guard("remote", () => _remote?.Update());
+        Guard("update", () => _local.Update());
 
         if (_wasBusy && !_ai.Busy && !_open) _unseenReply = true;
         _wasBusy = _ai.Busy;
@@ -148,6 +153,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
         if (!_built) return;
         if (_accessVersion != SuitAiAccess.Version) RebuildAccess();
+        if (_popup == Popup.Players && _playersVersion != SuitAiAccess.Version) _listDirty = true;
         UpdateHud();
         if (!_open) return;
 
@@ -358,6 +364,21 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
         _status = Ui.Text(bar, "", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft, false, "Status");
         Ui.Layout(_status, flexW: 1);
+
+        _modeBtn = Ui.Button(bar, "MY PC", () =>
+        {
+            _remote?.SetUseHost(!SuitAiConfig.UseHostClaude);
+            _dirty = true;
+            _forceScroll = true;
+        }, size: GameStyle.SmallSize);
+        _modeBtn.Layout.preferredWidth = 150 * k;
+        _modeBtn.Layout.preferredHeight = GameStyle.TitleSize * 1.15f;
+        _modeBtn.Button.gameObject.SetActive(false);
+
+        _playersBtn = Ui.Button(bar, "PLAYERS", () => SetPopup(_popup == Popup.Players ? Popup.None : Popup.Players), size: GameStyle.SmallSize);
+        _playersBtn.Layout.preferredWidth = 150 * k;
+        _playersBtn.Layout.preferredHeight = GameStyle.TitleSize * 1.15f;
+        _playersBtn.Button.gameObject.SetActive(false);
 
         _stepsBtn = Ui.Button(bar, "STEPS", () =>
         {
@@ -675,7 +696,25 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     {
         string color = _ai.PendingApprovals > 0 ? "#FFA040" : _ai.Busy ? "#6FC3FF" : "#7DDC7D";
         var model = string.IsNullOrEmpty(_ai.LastModelName) ? "" : $"    <color=#7A8290>{_ai.LastModelName}</color>";
-        _status.text = $"<color={color}>{Dot}</color>  {_ai.Status.ToUpperInvariant()}{model}" + (_ai.Banner == null ? "" : $"    <color=#FFA040>{_ai.Banner}</color>");
+        var banner = _ai == _local && _remote != null ? _remote.RelayBanner : _ai.Banner;
+        _status.text = $"<color={color}>{Dot}</color>  {_ai.Status.ToUpperInvariant()}{model}" + (banner == null ? "" : $"    <color=#FFA040>{banner}</color>");
+
+        bool joined = _remote != null;
+        if (_modeBtn.Button.gameObject.activeSelf != joined) _modeBtn.Button.gameObject.SetActive(joined);
+        if (joined)
+        {
+            bool host = SuitAiConfig.UseHostClaude;
+            _modeBtn.SetText(host ? "HOST PC" : "MY PC");
+            _modeBtn.SetTone(host ? Ui.Tone.Blue : Ui.Tone.Accent);
+        }
+        bool hosting = SuitAiNet.IsHost && !joined;
+        if (_playersBtn.Button.gameObject.activeSelf != hosting) _playersBtn.Button.gameObject.SetActive(hosting);
+        if (hosting)
+        {
+            int asking = SuitAiAccess.Waiting.Count();
+            _playersBtn.SetText(asking > 0 ? $"PLAYERS <color=#FFA040>({asking})</color>" : "PLAYERS");
+            _playersBtn.SetTone(_popup == Popup.Players ? Ui.Tone.Selected : Ui.Tone.Normal);
+        }
 
         var name = _ai.Active?.Name ?? "No session";
         if (name.Length > 48) name = name.Substring(0, 47) + "…";
@@ -743,6 +782,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _popup = p;
         _renaming = null;
         _confirmDelete = null;
+        _confirmForget = 0;
         if (!_built) return;
         _chatScroll.gameObject.SetActive(p == Popup.None);
         _listScroll.gameObject.SetActive(p != Popup.None);
@@ -948,6 +988,12 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         float k = _k;
         float h = GameStyle.BodySize * 2.4f;
 
+        if (_popup == Popup.Players)
+        {
+            BuildPlayers(k, h);
+            return;
+        }
+
         if (_popup == Popup.Effort)
         {
             Ui.Text(_listContent, "Thinking effort for this session. Higher thinks longer and uses more of your limits.", GameStyle.SmallSize, GameStyle.DimColor);
@@ -1037,6 +1083,99 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         }
         if (!_ai.HasSessions)
             Ui.Text(_listContent, "No sessions yet. Use + New or just start typing.", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.Center);
+    }
+
+    // ---------- players (host) ----------
+
+    // One row per player: online ones first, then everyone seen before. Host mode = they may use this PC's Claude.
+    private void BuildPlayers(float k, float h)
+    {
+        _playersVersion = SuitAiAccess.Version;
+        Ui.Text(_listContent, "Host mode lets a player use your Claude (your usage and limits). Players using their own Claude only need to join the game.",
+            GameStyle.SmallSize, GameStyle.DimColor);
+
+        var online = SuitAiAccess.Verified.ToList();
+        var allowed = new HashSet<ulong>(SuitAiAccess.Whitelist);
+        var rows = new List<(ulong id, string name, SuitAiAccess.Conn conn, DateTime seen)>();
+        foreach (var c in online) rows.Add((c.SteamId, c.Name, c, DateTime.MinValue));
+        foreach (var kp in SuitAiPlayers.All())
+            if (!online.Any(c => c.SteamId == kp.SteamId)) rows.Add((kp.SteamId, kp.Name, null, kp.LastSeen));
+
+        foreach (var r in rows.OrderBy(x => x.conn == null).ThenBy(x => x.name ?? "~", StringComparer.OrdinalIgnoreCase))
+        {
+            var id = r.id;
+            var conn = r.conn;
+            bool always = allowed.Contains(id);
+            string mode;
+            if (conn != null && conn.State == SuitAiAccess.State.Pending) mode = "<color=#FFA040>ASKING</color>";
+            else if (always) mode = "<color=#7DDC7D>ON</color>";
+            else if (conn != null && conn.State == SuitAiAccess.State.Allowed) mode = "<color=#7DDC7D>ON (THIS JOIN)</color>";
+            else mode = "<color=#9AA3B2>OFF</color>";
+            string where = conn != null ? "<color=#7DDC7D>online</color>"
+                : r.seen > DateTime.MinValue ? "offline  ·  last seen " + r.seen.ToString("MMM d h:mm tt", CultureInfo.InvariantCulture) : "offline  ·  never seen here";
+            var name = string.IsNullOrEmpty(r.name) ? "Unknown player" : Ui.Escape(r.name);
+
+            var row = Ui.Rect("Player", _listContent);
+            Ui.Row(row, 8 * k);
+            Ui.Layout(row, minH: h * 1.15f, prefH: h * 1.15f, flexH: 0);
+
+            if (_confirmForget == id)
+            {
+                var t = Ui.Text(row, $"Forget {name}? This also turns host mode off for them.", GameStyle.SmallSize, new Color(1f, 0.8f, 0.75f), TextAlignmentOptions.MidlineLeft);
+                Ui.Layout(t, flexW: 1);
+                var yes = Ui.Button(row, "Forget", () => { SuitAiPlayers.Forget(id); _confirmForget = 0; _listDirty = true; }, Ui.Tone.Danger);
+                yes.Layout.preferredWidth = 120 * k;
+                var no = Ui.Button(row, "Cancel", () => { _confirmForget = 0; _listDirty = true; });
+                no.Layout.preferredWidth = 110 * k;
+                continue;
+            }
+
+            var label = Ui.Text(row, $"{name}  <color=#8A93A3>Steam {id}</color>\n<size=75%><color=#8A93A3>{where}  ·  host mode </color>{mode}</size>",
+                GameStyle.SmallSize, GameStyle.TextColor, TextAlignmentOptions.MidlineLeft);
+            Ui.Layout(label, flexW: 1);
+
+            if (conn != null && conn.State == SuitAiAccess.State.Pending)
+            {
+                var once = Ui.Button(row, "This join", () => { SuitAiAccess.Accept(conn, false); _listDirty = true; }, Ui.Tone.Accent);
+                once.Layout.preferredWidth = 140 * k;
+                var alw = Ui.Button(row, "Always", () => { SuitAiAccess.Accept(conn, true); _listDirty = true; }, Ui.Tone.Blue);
+                alw.Layout.preferredWidth = 120 * k;
+                var deny = Ui.Button(row, "Deny", () => { SuitAiAccess.Deny(conn); _listDirty = true; }, Ui.Tone.Danger);
+                deny.Layout.preferredWidth = 110 * k;
+                continue;
+            }
+
+            bool on = always || (conn != null && conn.State == SuitAiAccess.State.Allowed);
+            if (on && !always)
+            {
+                var alw = Ui.Button(row, "Always", () => { SuitAiAccess.SetHostMode(id, true); _listDirty = true; }, Ui.Tone.Blue);
+                alw.Layout.preferredWidth = 120 * k;
+            }
+            var toggle = Ui.Button(row, on ? "Turn off" : "Turn on", () => { SuitAiAccess.SetHostMode(id, !on); _listDirty = true; },
+                on ? Ui.Tone.Danger : Ui.Tone.Accent);
+            toggle.Layout.preferredWidth = 130 * k;
+            if (conn == null)
+            {
+                var forget = Ui.Button(row, "Forget", () => { _confirmForget = id; _listDirty = true; });
+                forget.Layout.preferredWidth = 110 * k;
+            }
+        }
+
+        // Joined players whose Steam ID is not verified here: no Suit AI mod, an old version, or still checking.
+        var verifiedConns = new HashSet<long>(online.Select(c => c.Sender.Key));
+        foreach (var client in NetworkBase.Clients.ToList())
+        {
+            if (verifiedConns.Contains(client.connectionId)) continue;
+            var c = SuitAiAccess.ForConnection(client.connectionId);
+            string why = c == null ? "no Suit AI, or not linked yet"
+                : c.State == SuitAiAccess.State.Verifying ? "checking Steam ID"
+                : c.State == SuitAiAccess.State.Failed ? "Steam check failed: " + (c.Reason ?? "") : "not verified";
+            var t = Ui.Text(_listContent, $"{Ui.Escape(client.name ?? "player")}  <color=#8A93A3>online  ·  {Ui.Escape(why)}</color>", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft);
+            Ui.Layout(t, minH: h, prefH: h);
+        }
+
+        if (rows.Count == 0 && NetworkBase.Clients.Count == 0)
+            Ui.Text(_listContent, "No players yet. Players appear here once Suit AI has checked their Steam ID.", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.Center);
     }
 
     // ---------- markdown → TMP rich text ----------

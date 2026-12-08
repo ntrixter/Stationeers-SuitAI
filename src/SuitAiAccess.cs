@@ -9,13 +9,17 @@ using UnityEngine;
 namespace SuitAI;
 
 /// <summary>
-/// Host side. Decides which remote players may use this PC's Suit AI.
-/// A player proves their Steam ID with a Steam auth ticket (checked with Steam, works over Steam P2P and IP),
-/// then the host accepts them for this join, always (whitelist), or denies them.
+/// Host side. Decides which remote players may use this PC's Claude ("host mode").
+/// Every joining player with Suit AI proves their Steam ID with a Steam auth ticket (checked with Steam, works
+/// over Steam P2P and IP; on a dedicated server through <see cref="DedicatedSteam"/>). Verifying asks the host
+/// nothing. Host mode is on for players in AllowedSteamIds; a verified player who asks for it otherwise waits
+/// for the host to accept them for this join, always, or deny them. The host can turn host mode on or off for
+/// any known player, online or offline (<see cref="SuitAiPlayers"/>).
+/// Players using their own Claude need none of this: the MCP relay only needs a joined, encrypted connection.
 /// </summary>
 internal static class SuitAiAccess
 {
-    public enum State { Unverified, Verifying, Pending, Allowed, Denied, Failed }
+    public enum State { Unverified, Verifying, Verified, Pending, Allowed, Denied, Failed }
 
     public sealed class Conn
     {
@@ -28,28 +32,29 @@ internal static class SuitAiAccess
         public float Since;
         public bool AuthOpen;
 
-        public string Label
-        {
-            get
-            {
-                var name = string.IsNullOrEmpty(SteamName) ? GameName : SteamName;
-                return $"{name} (Steam {SteamId})";
-            }
-        }
+        public string Name => string.IsNullOrEmpty(SteamName) ? GameName : SteamName;
+        public string Label => $"{Name} (Steam {SteamId})";
     }
 
     private static readonly Dictionary<Sender, Conn> Conns = new Dictionary<Sender, Conn>();
     private static bool _events;
     private static float _nextTick;
 
-    /// <summary>Bumped whenever the list of waiting players changes, so the panel can redraw.</summary>
+    /// <summary>Bumped whenever a player's access or the known-player list changes, so the panel can redraw.</summary>
     public static int Version { get; private set; }
 
+    public static void Changed() => Version++;
+
     public static IEnumerable<Conn> Waiting => Conns.Values.Where(c => c.State == State.Pending).OrderBy(c => c.Since);
+
+    /// <summary>Connected players whose Steam ID Steam has confirmed.</summary>
+    public static IEnumerable<Conn> Verified => Conns.Values.Where(c => c.SteamId != 0 && c.State >= State.Verified && c.State != State.Failed);
 
     public static State Check(Sender s) => Conns.TryGetValue(s, out var c) ? c.State : State.Unverified;
 
     public static Conn Get(Sender s) => Conns.TryGetValue(s, out var c) ? c : null;
+
+    public static Conn ForConnection(long connectionId) => Conns.Values.FirstOrDefault(c => c.Sender.Key == connectionId);
 
     // ---------- auth ----------
 
@@ -131,26 +136,43 @@ internal static class SuitAiAccess
         }
         if (conn.State != State.Verifying) return;
 
-        try { conn.SteamName = new Friend(steamId).Name; } catch { }
+        try { if (SteamClient.IsValid) conn.SteamName = new Friend(steamId).Name; } catch { }
+        SuitAiPlayers.Seen(conn.SteamId, conn.Name);
         if (IsWhitelisted(conn.SteamId))
         {
             conn.State = State.Allowed;
-            Log.Info($"{conn.Label} is on the Suit AI allow list.");
-        }
-        else if (DedicatedSteam.Needed)
-        {
-            // Nobody is at the panel to accept. Access comes only from AllowedSteamIds in the server's config.
-            conn.State = State.Denied;
-            conn.Reason = $"Not on this server's Suit AI allow list (Steam {conn.SteamId}).";
-            Log.Info($"{conn.Label} is not on the Suit AI allow list; denied (dedicated server).");
+            Log.Info($"{conn.Label} verified; host mode is on for them.");
         }
         else
         {
-            conn.State = State.Pending;
-            Log.Info($"{conn.Label} is waiting for Suit AI access.");
-            Version++;
+            conn.State = State.Verified;
+            Log.Info($"{conn.Label} verified; host mode is off for them.");
         }
+        Version++;
         SendState(conn);
+    }
+
+    /// <summary>A verified player asks to use this PC's Claude.</summary>
+    public static void RequestHost(Sender s)
+    {
+        if (!Conns.TryGetValue(s, out var c)) { SendState(s); return; }
+        if (c.State != State.Verified) { SendState(c); return; }
+
+        if (DedicatedSteam.Needed)
+        {
+            // Nobody is at the panel to accept. Host mode comes only from AllowedSteamIds in the server's config.
+            c.State = State.Denied;
+            c.Reason = $"Not on this server's Suit AI allow list (Steam {c.SteamId}).";
+            Log.Info($"{c.Label} asked for host mode; not on the allow list (dedicated server).");
+        }
+        else
+        {
+            c.State = State.Pending;
+            c.Since = Time.realtimeSinceStartup;
+            Log.Info($"{c.Label} is asking to use your Claude.");
+        }
+        Version++;
+        SendState(c);
     }
 
     // ---------- host decisions ----------
@@ -160,7 +182,8 @@ internal static class SuitAiAccess
         if (c == null || c.State != State.Pending) return;
         if (always) AddToWhitelist(c.SteamId);
         c.State = State.Allowed;
-        Log.Info($"Suit AI access {(always ? "always allowed" : "allowed for this join")}: {c.Label}");
+        c.Reason = null;
+        Log.Info($"Host mode {(always ? "always on" : "on for this join")}: {c.Label}");
         Version++;
         SendState(c);
     }
@@ -169,9 +192,36 @@ internal static class SuitAiAccess
     {
         if (c == null || c.State != State.Pending) return;
         c.State = State.Denied;
-        Log.Info($"Suit AI access denied: {c.Label}");
+        c.Reason = null;
+        Log.Info($"Host mode denied: {c.Label}");
         Version++;
         SendState(c);
+    }
+
+    /// <summary>Host mode on (always) or off for a Steam ID. Applies at once if they are connected.</summary>
+    public static void SetHostMode(ulong steamId, bool on)
+    {
+        if (steamId == 0) return;
+        if (on) AddToWhitelist(steamId);
+        else RemoveFromWhitelist(steamId);
+
+        foreach (var c in Conns.Values.Where(x => x.SteamId == steamId).ToList())
+        {
+            if (on && (c.State == State.Verified || c.State == State.Pending || c.State == State.Denied))
+            {
+                c.State = State.Allowed;
+                c.Reason = null;
+            }
+            else if (!on && (c.State == State.Allowed || c.State == State.Pending))
+            {
+                c.State = State.Verified;
+                c.Reason = "The host turned off host mode for you.";
+            }
+            else continue;
+            Log.Info($"Host mode turned {(on ? "on" : "off")} for {c.Label}.");
+            SendState(c);
+        }
+        Version++;
     }
 
     // ---------- lifecycle ----------
@@ -205,14 +255,13 @@ internal static class SuitAiAccess
             EndAuth(c.SteamId);
             c.AuthOpen = false;
         }
-        bool wasWaiting = c.State == State.Pending;
+        if (c.SteamId != 0 && c.State >= State.Verified && c.State != State.Failed) SuitAiPlayers.Seen(c.SteamId, c.Name);
         Conns.Remove(c.Sender);
-        if (wasWaiting) Version++;
+        Version++;
     }
 
     private static void Fail(Conn c, string why)
     {
-        bool wasWaiting = c.State == State.Pending;
         if (c.AuthOpen)
         {
             EndAuth(c.SteamId);
@@ -221,7 +270,7 @@ internal static class SuitAiAccess
         c.State = State.Failed;
         c.Reason = why;
         Log.Warn($"Suit AI access refused for {c.GameName} ({c.SteamId}) via {c.Sender}: {why}");
-        if (wasWaiting) Version++;
+        Version++;
         SendState(c);
     }
 
@@ -255,12 +304,24 @@ internal static class SuitAiAccess
 
     public static bool IsWhitelisted(ulong steamId) => ParseList().Contains(steamId);
 
+    public static IEnumerable<ulong> Whitelist => ParseList();
+
     private static void AddToWhitelist(ulong steamId)
     {
         var ids = ParseList();
         if (!ids.Add(steamId)) return;
-        SuitAiConfig.AllowedSteamIds.Value = string.Join(", ", ids.OrderBy(x => x));
+        SaveList(ids);
     }
+
+    private static void RemoveFromWhitelist(ulong steamId)
+    {
+        var ids = ParseList();
+        if (!ids.Remove(steamId)) return;
+        SaveList(ids);
+    }
+
+    private static void SaveList(HashSet<ulong> ids) =>
+        SuitAiConfig.AllowedSteamIds.Value = string.Join(", ", ids.OrderBy(x => x));
 
     private static HashSet<ulong> ParseList()
     {

@@ -9,8 +9,9 @@ using UnityEngine;
 namespace SuitAI;
 
 /// <summary>
-/// Runs on the host. Each remote player who opens Suit AI gets their own controller (own sessions,
+/// Runs on the host. Each remote player in host mode gets their own controller (own sessions,
 /// own Claude process, own Ask/Auto setting) on this PC. Their panel mirrors it over the network.
+/// Players using their own Claude only send "mcp" requests, relayed by <see cref="McpHostRelay"/>.
 /// </summary>
 internal static class SuitAiHost
 {
@@ -42,12 +43,14 @@ internal static class SuitAiHost
 
         SuitAiNet.Pump(Handle);
         SuitAiAccess.Tick();
+        McpHostRelay.Pump();
 
         float now = Time.realtimeSinceStartup;
         if (now >= _nextCheck)
         {
             _nextCheck = now + 1f;
             SuitAiNet.ForgetHostSessions(k => NetworkBase.Clients.Any(c => c.connectionId == k));
+            McpHostRelay.Forget(s => NetworkBase.Clients.Any(c => c.connectionId == s.Key));
             foreach (var p in Players.Values.ToList())
             {
                 bool present = NetworkBase.Clients.Any(c => c.connectionId == p.Connection);
@@ -70,6 +73,7 @@ internal static class SuitAiHost
     {
         foreach (var p in Players.Values) p.Ai.Dispose();
         Players.Clear();
+        McpHostRelay.Forget(_ => false);
         SuitAiAccess.Shutdown();
         SuitAiNet.Clear();
     }
@@ -94,6 +98,17 @@ internal static class SuitAiHost
         if (op == "auth")
         {
             SuitAiAccess.HandleAuth(from, o, client.name);
+            return;
+        }
+        if (op == "mcp")
+        {
+            // The player's own Claude using game tools: joining the game is enough (no host mode needed).
+            McpHostRelay.Handle(from, o);
+            return;
+        }
+        if (op == "want-host")
+        {
+            SuitAiAccess.RequestHost(from);
             return;
         }
         if (SuitAiAccess.Check(from) != SuitAiAccess.State.Allowed)
