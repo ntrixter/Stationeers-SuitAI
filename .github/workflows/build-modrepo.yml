@@ -1,0 +1,17 @@
+# Builds modrepo.xml on the modrepo branch from the release zips, so StationeersLaunchPad can
+# install and update Suit AI:  slp repos add github.com/ntrixter/Stationeers-SuitAI
+name: Build modrepo
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published, edited]
+
+jobs:
+  build-modrepo:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Build and publish modrepo.xml
+        uses: StationeersLaunchPad/modrepo-builder-action@v1

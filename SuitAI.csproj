@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- Optional, not committed: set StationeersPath here if the game is not in the default Steam library. -->
+  <Import Project="Local.props" Condition="Exists('Local.props')" />
+
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>SuitAI</AssemblyName>
@@ -9,7 +12,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <Deterministic>true</Deterministic>
     <NoWarn>$(NoWarn);MSB3277</NoWarn>
-    <StationeersPath Condition="'$(StationeersPath)' == ''">G:\SteamLibrary\steamapps\common\Stationeers</StationeersPath>
+    <StationeersPath Condition="'$(StationeersPath)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Stationeers</StationeersPath>
     <ManagedPath>$(StationeersPath)\rocketstation_Data\Managed</ManagedPath>
     <BepInExCorePath>$(StationeersPath)\BepInEx\core</BepInExCorePath>
     <LaunchPadPath>$(StationeersPath)\BepInEx\plugins\StationeersLaunchPad</LaunchPadPath>
@@ -44,5 +47,21 @@
     </ItemGroup>
     <Copy SourceFiles="@(AboutFiles)" DestinationFolder="$(ModOutput)\About\%(RecursiveDir)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ModOutput)" />
+  </Target>
+
+  <!-- Release builds also make the GitHub release asset: About\ and SuitAI.dll at the zip root. -->
+  <Target Name="PackMod" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <PackDir>$(IntermediateOutputPath)pack\</PackDir>
+      <PackZip>$(OutputPath)SuitAI-$(Version).zip</PackZip>
+    </PropertyGroup>
+    <ItemGroup>
+      <PackAbout Include="About\**\*" />
+    </ItemGroup>
+    <RemoveDir Directories="$(PackDir)" />
+    <Copy SourceFiles="@(PackAbout)" DestinationFolder="$(PackDir)About\%(RecursiveDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PackDir)" />
+    <ZipDirectory SourceDirectory="$(PackDir)" DestinationFile="$(PackZip)" Overwrite="true" />
+    <Message Importance="high" Text="Release zip: $(PackZip)" />
   </Target>
 </Project>

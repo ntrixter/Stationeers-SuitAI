@@ -1,13 +1,14 @@
-# Installing Suit AI on a joining player's PC
+# Installing Suit AI
 
-This sets up a PC that joins a host's game. In the Suit AI panel (F6) the joining player picks:
+This sets up a PC for Suit AI: the host's PC, or a PC that joins a host's game. In the Suit AI panel (F6) the joining player picks:
 
 - **MY PC**: their own Claude Code on this PC, on their own Claude account and usage, with their own notes.
   Its game tools reach the host's game through Suit AI. No extra port and no permission from the host.
 - **HOST PC**: the host's Claude, on the host's account. The host must turn on host mode for this player.
   This PC does not need Claude Code for HOST PC.
 
-The host and every joining player need the same Suit AI version (0.5.0) and the same StationMCP version.
+The host and every joining player need the same Suit AI version and the same StationMCP version.
+Installed from the mod repo (step 5), Suit AI updates itself when the game starts.
 
 Close Stationeers before each step.
 
@@ -29,32 +30,32 @@ Both PCs must be on the same game version and the same Steam beta branch.
 
 ## 3. StationeersLaunchPad
 
-1. Download the latest client zip from
+1. Download the latest client zip (1.3.0 or newer) from
    https://github.com/StationeersLaunchPad/StationeersLaunchPad/releases/latest
-   The host uses 1.3.0.
 2. Extract it into `<game folder>\BepInEx\plugins\`. You should get
    `BepInEx\plugins\StationeersLaunchPad\StationeersLaunchPad.dll`.
 3. Start the game. The LaunchPad window shows at the bottom of the loading screen.
 
 ## 4. Workshop mods
 
-Subscribe to the same Workshop mods as the host. Mods that add devices or items must be on both PCs.
-The host currently runs:
-
-| Mod | Needed on the joining PC |
-|---|---|
-| StationMCP | Yes (adds the gateway device; Suit AI also takes its sidecar from it) |
-| Slot Configuration Cartridge | Yes (adds an item) |
-| IC10 Editor | Optional |
-| Beef's SEGI Plus | Optional (graphics) |
-| Wall Direction Indicator | Optional |
+Subscribe to StationMCP on the Workshop. It adds the gateway device, and Suit AI takes its sidecar from it.
+A joining PC also needs every Workshop mod of the host's that adds devices or items.
 
 ## 5. Suit AI
 
-1. Get `SuitAI.zip` from the host (`Documents\My Games\Stationeers\mods\SuitAI.zip` on the host's PC)
-   and extract it into `C:\Users\<you>\Documents\My Games\Stationeers\mods\`.
-   You should get `mods\SuitAI\About\About.xml` and `mods\SuitAI\SuitAI.dll`, not a `SuitAI` folder inside another one.
-2. Start the game. In the LaunchPad mod list, check that Suit AI 0.5.0 is listed and enabled.
+1. If you copied Suit AI in by hand before, delete `Documents\My Games\Stationeers\mods\SuitAI`.
+   Otherwise it loads twice.
+2. Start the game to the main menu and open the console.
+3. Run:
+   ```
+   slp repos add github.com/ntrixter/Stationeers-SuitAI
+   slp repomods add com.local.suitai
+   ```
+4. Restart the game. In the LaunchPad mod list, check that Suit AI is listed and enabled.
+
+LaunchPad checks for a new Suit AI version each time the game starts and installs it
+(settings `RepoCheckUpdates` and `RepoModCheckUpdates`, on by default).
+To update by hand: `slp repos updateall`, then `slp repomods updateall`, then restart the game.
 
 ## 6. Claude Code (only for MY PC)
 
@@ -90,3 +91,7 @@ On a dedicated server nobody is at the panel, so HOST PC works only for Steam ID
 `AllowedSteamIds` in the server's `BepInEx\config\com.local.suitai.cfg`. MY PC needs nothing.
 Suit AI starts its own unlisted Steam game server there to check players' Steam IDs.
 Windows dedicated servers only.
+
+To install on a server, extract `SuitAI-<version>.zip` from
+https://github.com/ntrixter/Stationeers-SuitAI/releases into a `SuitAI` folder in the server's mods folder.
+Replace it whenever a new version comes out: players need the same version as the server.
