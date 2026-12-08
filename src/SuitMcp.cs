@@ -28,6 +28,9 @@ internal static class SuitMcp
         ToolPrefix + "set_suit_ic",
         ToolPrefix + "write_suit_memory",
         ToolPrefix + "control_suit_ic",
+        ToolPrefix + "set_device_ic",
+        ToolPrefix + "write_device_memory",
+        ToolPrefix + "control_device_ic",
     };
 
     private const float CallTimeoutSeconds = 25f;
@@ -409,7 +412,24 @@ internal static class SuitMcp
         "Programmable suits (Hardsuit, HARM) show every reading and, when the caller has SUIT EDIT on, can be changed: " +
         "suit and helmet logic, the suit's IC code and memory. A worn helmet follows the suit's tier. " +
         "Another player's suit can be changed only while that player has SUIT SHARE on. " +
-        "player is 'me' (default), a player name, or a suit reference_id from list_suits.";
+        "player is 'me' (default), a player name, or a suit reference_id from list_suits. " +
+        "Device chip tools (list_device_ics, get_device_ic, set_device_ic, read/write_device_memory, control_device_ic) reach chips outside IC Housings: " +
+        "a Laptop, Advanced Tablet, AIMeE, suit or Survival Belt in your own hand, a Survival Belt in your own belt slot (no gateway_id needed); " +
+        "devices such as Filtration, Air Conditioner, Electrolyzer, Nitrolyzer, Combustor, Combustion Centrifuge, Combustion Deep Miner and Fermenter " +
+        "on a data network connected to a StationMCP Gateway; and wireless devices linked to a powered passive Logic Transmitter on such a network (give gateway_id). " +
+        "Worn suits use the suit tools. Use the stationeers tools for IC Housings.";
+
+    private static JObject GatewayProp() => new JObject
+    {
+        ["type"] = "string",
+        ["description"] = "StationMCP Gateway reference ID from the stationeers list_gateways tool. Not needed for a chip holder in your hand or belt slot.",
+    };
+
+    private static JObject DeviceProp() => new JObject
+    {
+        ["type"] = "string",
+        ["description"] = "Device reference ID from list_device_ics.",
+    };
 
     private static JObject PlayerProp() => new JObject
     {
@@ -476,5 +496,39 @@ internal static class SuitMcp
                 ["player"] = PlayerProp(),
                 ["action"] = new JObject { ["type"] = "string", ["enum"] = new JArray("pause", "resume") },
             }, "action"),
+        Tool("list_device_ics", "List chip holders (not IC Housings) you can reach: carried (your hands and belt slot) and, with gateway_id, network devices and wireless devices linked by a passive Logic Transmitter. Shows route, On, power, chip inserted, errors.",
+            new JObject { ["gateway_id"] = GatewayProp() }),
+        Tool("get_device_ic", "Read the IC code, current line, registers and errors of the chip in a device's chip slot (e.g. a Filtration unit or a held tablet).",
+            new JObject { ["gateway_id"] = GatewayProp(), ["reference_id"] = DeviceProp() }, "reference_id"),
+        Tool("set_device_ic", "Replace the IC code on the chip in a device's chip slot. A device's chip runs only while that device is On and powered, so code that turns its own device Off stops itself.",
+            new JObject
+            {
+                ["gateway_id"] = GatewayProp(),
+                ["reference_id"] = DeviceProp(),
+                ["source"] = new JObject { ["type"] = "string", ["description"] = "The full IC10 program." },
+            }, "reference_id", "source"),
+        Tool("read_device_memory", "Read the stack memory of the chip in a device's chip slot.",
+            new JObject
+            {
+                ["gateway_id"] = GatewayProp(),
+                ["reference_id"] = DeviceProp(),
+                ["start_address"] = new JObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 511 },
+                ["count"] = new JObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 512, ["description"] = "Default 16." },
+            }, "reference_id", "start_address"),
+        Tool("write_device_memory", "Write values into the stack memory of the chip in a device's chip slot.",
+            new JObject
+            {
+                ["gateway_id"] = GatewayProp(),
+                ["reference_id"] = DeviceProp(),
+                ["start_address"] = new JObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 511 },
+                ["values"] = new JObject { ["type"] = "array", ["items"] = new JObject { ["type"] = "number" }, ["minItems"] = 1, ["maxItems"] = 512 },
+            }, "reference_id", "start_address", "values"),
+        Tool("control_device_ic", "Pause or resume the chip in a device's chip slot. A pause lasts until resumed or the host's game restarts.",
+            new JObject
+            {
+                ["gateway_id"] = GatewayProp(),
+                ["reference_id"] = DeviceProp(),
+                ["action"] = new JObject { ["type"] = "string", ["enum"] = new JArray("pause", "resume") },
+            }, "reference_id", "action"),
     };
 }

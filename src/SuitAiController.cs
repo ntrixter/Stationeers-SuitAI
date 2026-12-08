@@ -26,20 +26,14 @@ public sealed class SuitAiController : ISuitAi
     };
 
     // StationMCP tools that change the game. Everything else from StationMCP is read-only.
-    private static readonly string[] WriteTools =
+    private static readonly string[] WriteTools = new[]
     {
         "mcp__stationeers__write_logic",
         "mcp__stationeers__write_logic_many",
         "mcp__stationeers__write_memory",
         "mcp__stationeers__set_ic_source",
         "mcp__stationeers__control_ic_execution",
-        SuitMcp.WriteTools[0],
-        SuitMcp.WriteTools[1],
-        SuitMcp.WriteTools[2],
-        SuitMcp.WriteTools[3],
-        "Edit",
-        "Write",
-    };
+    }.Concat(SuitMcp.WriteTools).Concat(new[] { "Edit", "Write" }).ToArray();
 
     public SessionStore Store { get; }
     public SessionInfo Active { get; private set; }
@@ -499,8 +493,14 @@ Suits (suit tools):
 - A change is refused if the player has SUIT EDIT off, or if the suit belongs to another player who has SUIT SHARE off. Say why in one sentence.
 - Suits are not on any gateway, so the stationeers tools cannot reach them.
 
+Device chips (suit tools):
+- The stationeers IC tools only reach IC Housings. For other chips use list_device_ics, get_device_ic, set_device_ic, read_device_memory, write_device_memory and control_device_ic.
+- Carried (no gateway_id): a Laptop, Advanced Tablet, AIMeE, suit or Survival Belt in the player's hand, or a Survival Belt in their belt slot. Items in a backpack or other inventory slot are out of reach; ask the player to hold them.
+- On a network (gateway_id): devices such as Filtration, Air Conditioner, Electrolyzer, Nitrolyzer, Combustor, Combustion Centrifuge, Combustion Deep Miner and Fermenter, and wireless devices linked to a powered Logic Transmitter in Passive mode on that network.
+- Worn suits use the suit tools. A device's chip runs only while that device is On and powered.
+
 Changes to the game:
-- Game writes (write_logic, write_logic_many, write_memory, set_ic_source, control_ic_execution, and the suit tools write_suit_logic, set_suit_ic, write_suit_memory, control_suit_ic) and file edits are shown to the player as an Approve/Deny prompt in the panel, or auto-approved if the player chose Auto. That prompt is the confirmation: call the tool when the change is needed instead of asking in text first.
+- Game writes (write_logic, write_logic_many, write_memory, set_ic_source, control_ic_execution, the suit tools write_suit_logic, set_suit_ic, write_suit_memory, control_suit_ic, and the device chip tools set_device_ic, write_device_memory, control_device_ic) and file edits are shown to the player as an Approve/Deny prompt in the panel, or auto-approved if the player chose Auto. That prompt is the confirmation: call the tool when the change is needed instead of asking in text first.
 - If a call is denied, say in one sentence what you would have done, then stop.
 
 Git:
@@ -798,7 +798,7 @@ Git:
     private static string Describe(string tool, JObject input)
     {
         if (tool == "Bash") return (string)input["command"] ?? "";
-        if (tool == "mcp__stationeers__set_ic_source" || tool == SuitMcp.ToolPrefix + "set_suit_ic")
+        if (tool == "mcp__stationeers__set_ic_source" || tool == SuitMcp.ToolPrefix + "set_suit_ic" || tool == SuitMcp.ToolPrefix + "set_device_ic")
         {
             var copy = (JObject)input.DeepClone();
             var src = copy.Properties().FirstOrDefault(p => p.Value.Type == JTokenType.String && ((string)p.Value).Contains("\n"));

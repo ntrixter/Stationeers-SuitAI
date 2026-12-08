@@ -146,6 +146,8 @@ internal static class SuitApi
 
     private static Client ClientOf(long connection) => NetworkBase.Clients.FirstOrDefault(c => c.connectionId == connection);
 
+    internal static Human CallerHuman(SuitCaller c) => HumanOf(c);
+
     private static Human HumanOf(SuitCaller c)
     {
         if (c.Local) return Human.LocalHuman;
@@ -240,6 +242,7 @@ internal static class SuitApi
             case "write_suit_memory": return WriteMemory(c, Find(c, args), args);
             case "control_suit_ic": return ControlIc(c, Find(c, args), args);
         }
+        if (Array.IndexOf(DeviceIcApi.Tools, tool) >= 0) return DeviceIcApi.Call(c, tool, args);
         throw new ToolError("Unknown suit tool: " + tool);
     }
 
@@ -612,10 +615,10 @@ internal static class SuitApi
 
     // ---------- helpers ----------
 
-    private static JToken Num(double v) =>
+    internal static JToken Num(double v) =>
         double.IsNaN(v) ? "NaN" : double.IsPositiveInfinity(v) ? "Infinity" : double.IsNegativeInfinity(v) ? "-Infinity" : new JValue(v);
 
-    private static double Finite(JToken t, string name)
+    internal static double Finite(JToken t, string name)
     {
         if (t == null || (t.Type != JTokenType.Float && t.Type != JTokenType.Integer)) throw new ToolError(name + " must be a number.");
         var v = (double)t;
@@ -623,7 +626,7 @@ internal static class SuitApi
         return v;
     }
 
-    private static int Int(JToken t, string name, int min, int max)
+    internal static int Int(JToken t, string name, int min, int max)
     {
         if (t == null || t.Type != JTokenType.Integer) throw new ToolError(name + " must be an integer.");
         var v = (long)t;

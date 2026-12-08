@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>wtf_t</Author>
-  <Version>0.4.0</Version>
+  <Version>0.5.0</Version>
   <Description>In-game suit AI panel (F6) that talks to Claude through the locally installed Claude Code CLI and the StationMCP sidecar.</Description>
   <Tags>
     <Tag>StationeersLaunchPad</Tag>
