@@ -1,4 +1,17 @@
 {
+    "sha256:a4cd98b8f19c78a6d1c45e51e5cb50e238725bb64cb66c6aa5ec57c7addfa72f": {
+        "author": "ntrixter",
+        "branch": [],
+        "depends_on": [],
+        "digest": "sha256:a4cd98b8f19c78a6d1c45e51e5cb50e238725bb64cb66c6aa5ec57c7addfa72f",
+        "id": "com.local.suitai",
+        "name": "Suit AI",
+        "tag": [
+            "StationeersLaunchPad"
+        ],
+        "url": "https://github.com/ntrixter/Stationeers-SuitAI/releases/download/v0.5.2/SuitAI-0.5.2.zip",
+        "version": "0.5.2"
+    },
     "sha256:c939d55669cb90cf586c294a2e7f247732dd40d3be08a21d970ef9cee0522c6d": {
         "author": "ntrixter",
         "branch": [],

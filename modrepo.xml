@@ -3,6 +3,14 @@
   >
   <ModVersion
       ModID="com.local.suitai"
+      Version="0.5.2"
+      Name="Suit AI"
+      Author="ntrixter"
+      Url="https://github.com/ntrixter/Stationeers-SuitAI/releases/download/v0.5.2/SuitAI-0.5.2.zip"
+      Digest="sha256:a4cd98b8f19c78a6d1c45e51e5cb50e238725bb64cb66c6aa5ec57c7addfa72f"
+  />
+  <ModVersion
+      ModID="com.local.suitai"
       Version="0.5.1"
       Name="Suit AI"
       Author="ntrixter"
