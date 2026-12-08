@@ -45,8 +45,9 @@ A joining PC also needs every Workshop mod of the host's that adds devices or it
 
 1. If you copied Suit AI in by hand before, delete `Documents\My Games\Stationeers\mods\SuitAI`.
    Otherwise it loads twice.
-2. Start the game to the main menu and open the console.
-3. Run:
+2. Start the game to the main menu and press F3 to open the console
+   (or the key bound to Toggle Console in the game's key settings).
+3. Type each command and press Enter. The second one downloads the mod; wait for it to finish.
    ```
    slp repos add github.com/ntrixter/Stationeers-SuitAI
    slp repomods add com.local.suitai
