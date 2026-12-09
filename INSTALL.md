@@ -106,7 +106,7 @@ If Claude Code or agy is installed, Suit AI starts in MY PC mode; otherwise in H
    - **MY PC**: ask about a device on the host's station. Claude's game tools should answer from the host's game.
    - **HOST PC** (press the MY PC button to switch): send a message. The banner goes CHECKING STEAM ID, then
      WAITING FOR HOST TO ACCEPT.
-4. Host: the HUD shows "<name> wants access · F6". Open the panel and use the request bar or PLAYERS:
+4. Host: a notice at the top of the screen says "<name> wants access · F6", with a sound. Open the panel and use the request bar or PLAYERS:
    This join, Always (adds the Steam ID to `AllowedSteamIds`) or Deny.
    PLAYERS also turns host mode on or off for any player, online or offline.
 5. Joining PC in HOST PC mode: check the limits.

@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.6.0</Version>
+  <Version>0.7.0</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
@@ -17,7 +17,10 @@ Runs on [b]Claude Code[/b] (Claude models) or [b]Google Antigravity[/b] (Gemini 
 
 [h2]What it does[/h2]
 [list]
-[*]Chat in a panel styled like the Stationpedia. Choose the model and thinking effort; the model list shows the programs installed on your PC.
+[*]Chat in a suit HUD panel with six colour palettes (or your own). Choose the model and thinking effort; the model list shows the programs installed on your PC.
+[*]Replies with tables and coloured text. Select text with the mouse and copy it with Ctrl+C.
+[*]IC view beside the chat: the IC code the AI reads or changes, live, with the running line, errors and what changed.
+[*]With the panel closed, a reply or approval shows as a short notice at the top of the screen, with a sound.
 [*]Game tools through StationMCP: list devices on a data network, read and write logic values, read and write IC10 code and chip memory.
 [*]Chips outside IC Housings: Laptop, Advanced Tablet, AIMeE, Survival Belt and devices such as Filtration or Air Conditioners.
 [*]Suits: read the suits players are wearing, online or offline. Hardsuit and HARM suits can also be changed while SUIT EDIT is on.
@@ -59,14 +62,14 @@ Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity,
 Settings: BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
-[h3]Version 0.6.0[/h3]
+[h3]Version 0.7.0[/h3]
 [list]
-[*]Google Antigravity models (Gemini 4, and Claude through Antigravity) for the local player and MY PC players. Needs the Antigravity CLI (agy), signed in.
-[*]The model list shows only the programs installed on your PC, grouped by Claude Code and Antigravity. Switching between them starts a new session.
-[*]5-hour and 7-day meters show the Antigravity quota in Antigravity sessions. New CONTEXT meter. The meters are larger, with the percentage inside.
-[*]Long model names fit the model button.
-[*]Suit AI knows how to read each ingot type stored in a printer or furnace with a short IC program.
-[*]A joining player's Auto mode picks MY PC when Claude Code or agy is installed.
+[*]New look: a suit HUD panel instead of the Stationpedia style. Six colour palettes plus a Custom one, chosen in settings.
+[*]Settings button in the header: tool steps, alert sound and volume, notices, SUIT EDIT and SUIT SHARE, colours and panel size.
+[*]Separate model and effort buttons. Usage meters sit under the input.
+[*]Replies show tables and coloured text. Select text with the mouse and copy with Ctrl+C, or copy a whole reply with its copy button. Tool calls fold into one steps line.
+[*]IC view (IC button): tabs for the ICs read, changed or mentioned in the session, with live code, state, running line, errors and a diff. Drag the line between the chat and the IC view to resize it. Joining players can use it too.
+[*]Notices at the top of the screen and a sound when a reply, approval or access request arrives while the panel is closed.
 [/list]
   </ChangeLog>
 
