@@ -196,6 +196,7 @@ internal static class SuitAiHost
             ["sessions"] = new JArray(ai.Sessions.Select(s => new JObject
             {
                 ["id"] = s.Id, ["name"] = s.Name, ["model"] = s.Model, ["effort"] = s.Effort, ["used"] = s.LastUsed,
+                ["cu"] = s.ContextUsed, ["cs"] = s.ContextSize,
             })),
         };
         var headerText = header.ToString(Newtonsoft.Json.Formatting.None);

@@ -38,6 +38,11 @@ public sealed class SessionInfo
     public string Model;
     /// <summary>Thinking effort passed as --effort; null = Claude Code's default.</summary>
     public string Effort;
+    /// <summary>Antigravity's own id for this conversation (agy assigns it); null for Claude Code sessions.</summary>
+    public string AgyId;
+    /// <summary>Context window: tokens in use after the last reply, and the window size. 0 = not known yet.</summary>
+    public long ContextUsed;
+    public long ContextSize;
     public DateTime Created;
     public DateTime LastUsed;
     public bool Named;

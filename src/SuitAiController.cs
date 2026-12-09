@@ -7,15 +7,8 @@ using Newtonsoft.Json.Linq;
 
 namespace SuitAI;
 
-public sealed class ModelOption
-{
-    public string Alias;
-    public string Label;
-    public ModelOption(string alias, string label) { Alias = alias; Label = label; }
-}
-
 /// <summary>Session, process and protocol logic. Runs on Unity's main thread.</summary>
-public sealed class SuitAiController : ISuitAi
+public sealed partial class SuitAiController : ISuitAi
 {
     public static readonly ModelOption[] Models =
     {
@@ -76,9 +69,11 @@ public sealed class SuitAiController : ISuitAi
 
     public IEnumerable<SessionInfo> Sessions => Store.Ordered;
     public bool HasSessions => Store.Index.Sessions.Count > 0;
-    public UsageWindow FiveHour => _sharedFive ?? Store.Index.FiveHour;
-    public UsageWindow SevenDay => _sharedSeven ?? Store.Index.SevenDay;
+    // Antigravity sessions show agy's quota for the model's group; Claude Code sessions the Claude account's.
+    public UsageWindow FiveHour => IsAgy(Active?.Model) ? AgyWindow("5h") : _sharedFive ?? Store.Index.FiveHour;
+    public UsageWindow SevenDay => IsAgy(Active?.Model) ? AgyWindow("weekly") : _sharedSeven ?? Store.Index.SevenDay;
     public string Banner => null;
+    public bool IsLocal => _local;
 
     /// <summary>Local players use the config value; remote players keep their own setting.</summary>
     public bool AutoApprove
@@ -120,6 +115,8 @@ public sealed class SuitAiController : ISuitAi
     public SessionInfo NewSession()
     {
         var model = Active?.Model ?? SuitAiConfig.DefaultModel.Value;
+        if (!_local && IsAgy(model)) model = "sonnet"; // Antigravity runs only for the local player
+        if (_local) model = InstalledModel(model);
         var effort = Active != null ? Active.Effort : NullIfEmpty(SuitAiConfig.DefaultEffort.Value);
         var s = Store.Create(model, effort);
         Select(s);
@@ -150,8 +147,16 @@ public sealed class SuitAiController : ISuitAi
 
     public void SetModel(string alias)
     {
+        if (string.IsNullOrEmpty(alias) || (!_local && IsAgy(alias))) return;
         if (Active == null) NewSession();
         if (Active.Model == alias) return;
+        // Claude Code and Antigravity keep separate histories, so switching between them starts a new session.
+        if (IsAgy(alias) != IsAgy(Active.Model) && Active.Log.Any(e => e.Kind == EntryKind.User))
+        {
+            Select(Store.Create(alias, Active.Effort));
+            Add(EntryKind.System, $"New session with {LabelFor(alias)}. Claude Code and Antigravity conversations can't continue in each other.");
+            return;
+        }
         Active.Model = alias;
         Store.Save();
         if (!Busy) StopProcess(); // restarted with --resume and the new model on the next message
@@ -178,7 +183,9 @@ public sealed class SuitAiController : ISuitAi
     private static string NullIfEmpty(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim().ToLowerInvariant();
 
     public static string LabelFor(string alias) =>
-        Models.FirstOrDefault(m => m.Alias == alias)?.Label ?? alias;
+        Models.FirstOrDefault(m => m.Alias == alias)?.Label
+        ?? AgyModels.FirstOrDefault(m => m.Alias == alias)?.Label
+        ?? (IsAgy(alias) ? AgyModelId(alias) : alias);
 
     // ---------- conversation ----------
 
@@ -199,6 +206,7 @@ public sealed class SuitAiController : ISuitAi
         Store.Save();
 
         Add(EntryKind.User, text);
+        if (IsAgy(Active.Model)) { AgySend(text); return; }
         if (!EnsureProcess()) return;
 
         _process.Send(new JObject
@@ -213,6 +221,7 @@ public sealed class SuitAiController : ISuitAi
 
     public void Interrupt()
     {
+        if (Busy && _agy != null) { AgyInterrupt(); return; }
         if (!Busy || _process == null) return;
         foreach (var e in Active.Log.Where(e => e.Approval != null && !e.Approval.Resolved).ToList())
             Resolve(e, false);
@@ -248,7 +257,8 @@ public sealed class SuitAiController : ISuitAi
         var exe = SuitAiConfig.ResolveClaudePath();
         if (exe == null)
         {
-            Add(EntryKind.Error, "claude.exe not found. Install Claude Code or set ClaudePath in BepInEx\\config\\" + SuitAiMod.ModId + ".cfg.");
+            Add(EntryKind.Error, "claude.exe not found. Install Claude Code or set ClaudePath in BepInEx\\config\\" + SuitAiMod.ModId + ".cfg."
+                + (_local && SuitAiConfig.ResolveAgyPath() != null ? " Or pick an Antigravity model in the model list." : ""));
             return false;
         }
 
@@ -320,6 +330,9 @@ public sealed class SuitAiController : ISuitAi
     {
         _process?.Dispose();
         _process = null;
+        _agy?.Dispose();
+        _agy = null;
+        _agyFailed = false;
         _processSessionId = null;
     }
 
@@ -333,6 +346,19 @@ public sealed class SuitAiController : ISuitAi
     }
 
     private string WriteMcpConfig()
+    {
+        var servers = BuildMcpServers();
+        if (servers.Count == 0) return null;
+
+        // Each Claude process gets its own file: the suit server's token says whose Claude is calling.
+        // A remote player's file sits outside their workspace, so their Claude cannot read it.
+        var path = Path.Combine(_local ? SuitAiConfig.DataDir : _dataDir, "mcp.json");
+        File.WriteAllText(path, new JObject { ["mcpServers"] = servers }.ToString());
+        return path;
+    }
+
+    /// <summary>The stationeers and suit MCP servers, in Claude Code's mcpServers format (name to config).</summary>
+    private JObject BuildMcpServers()
     {
         JObject server = null;
         var exe = SuitAiConfig.StationMcpServerPath.Value;
@@ -363,13 +389,7 @@ public sealed class SuitAiController : ISuitAi
         var suit = SuitMcp.ConfigFor(caller, ref _suitToken);
         if (suit != null) servers[SuitMcp.ServerName] = suit;
         else Add(EntryKind.Error, "Suit tools could not start. Continuing without them.");
-        if (servers.Count == 0) return null;
-
-        // Each Claude process gets its own file: the suit server's token says whose Claude is calling.
-        // A remote player's file sits outside their workspace, so their Claude cannot read it.
-        var path = Path.Combine(_local ? SuitAiConfig.DataDir : _dataDir, "mcp.json");
-        File.WriteAllText(path, new JObject { ["mcpServers"] = servers }.ToString());
-        return path;
+        return servers;
     }
 
     private static string WriteSettings()
@@ -521,6 +541,7 @@ Git:
 
     public void Update()
     {
+        if (_agy != null) { AgyUpdate(); return; }
         if (_process == null) return;
         int budget = 200;
         while (budget-- > 0 && _process != null && _process.TryRead(out var line))
@@ -593,6 +614,13 @@ Git:
         if (msg == null) return;
         var model = (string)msg["model"];
         if (!string.IsNullOrEmpty(model)) LastModelName = model;
+        if (msg["usage"] is JObject usage && Active != null)
+        {
+            // Everything the model saw for this message: new input, cached input and its own output.
+            long Tok(string k) => usage[k]?.Value<long?>() ?? 0;
+            var used = Tok("input_tokens") + Tok("cache_read_input_tokens") + Tok("cache_creation_input_tokens") + Tok("output_tokens");
+            if (used > 0) Active.ContextUsed = used;
+        }
         var id = (string)msg["id"];
         foreach (var block in msg["content"] as JArray ?? new JArray())
         {
@@ -644,8 +672,12 @@ Git:
             return;
         }
 
-        var tool = (string)req["tool_name"];
-        var input = req["input"] as JObject ?? new JObject();
+        Decide(requestId, (string)req["tool_name"], req["input"] as JObject ?? new JObject());
+    }
+
+    /// <summary>Approve, block or ask the player about one tool call. Shared by Claude Code and Antigravity.</summary>
+    private void Decide(string requestId, string tool, JObject input)
+    {
         var detail = Trim(Describe(tool, input), 1200);
 
         // Joining players: checked before anything else, including Auto approval.
@@ -727,6 +759,13 @@ Git:
 
     private void RespondPermission(string requestId, JObject input, bool allow, string denyMessage = null)
     {
+        if (_agy != null)
+        {
+            // ACP has no deny message; Antigravity ends its turn on a denial.
+            if (!allow) _agyDenied = true;
+            _agy.Answer(JToken.Parse(requestId), allow);
+            return;
+        }
         var decision = allow
             ? new JObject { ["behavior"] = "allow", ["updatedInput"] = input }
             : new JObject { ["behavior"] = "deny", ["message"] = denyMessage ?? "The player denied this action in the suit panel." };
@@ -755,6 +794,14 @@ Git:
 
     private void HandleResult(JObject o)
     {
+        if (o["modelUsage"] is JObject mu && Active != null)
+        {
+            // The main model's window; subagents may use other models.
+            var entry = (LastModelName != null ? mu[LastModelName] as JObject : null)
+                        ?? mu.Properties().Select(p => p.Value as JObject).OrderByDescending(m => m?["contextWindow"]?.Value<long?>() ?? 0).FirstOrDefault();
+            var window = entry?["contextWindow"]?.Value<long?>() ?? 0;
+            if (window > 0) Active.ContextSize = window;
+        }
         Busy = false;
         _streaming = null;
         _streamedMessageIds.Clear();

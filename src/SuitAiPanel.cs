@@ -40,14 +40,20 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private RectTransform _window;
     private CanvasGroup _group;
     private TextMeshProUGUI _status;
+    private sealed class Meter
+    {
+        public RectTransform Bar;
+        public Image Fill;
+        public TextMeshProUGUI Percent; // inside the bar
+        public TextMeshProUGUI Detail;  // beside it: reset time or token count
+    }
+    private Meter _five, _seven, _context;
     private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _askBtn, _autoBtn, _sendBtn, _stepsBtn, _modeBtn, _playersBtn, _suitEditBtn, _suitShareBtn;
     private int _playersVersion = -1;
     private ScrollRect _chatScroll, _listScroll;
     private RectTransform _chatContent, _listContent;
     private TextMeshProUGUI _emptyHint;
     private TMP_InputField _input;
-    private Image _fiveFill, _sevenFill;
-    private TextMeshProUGUI _fiveText, _sevenText;
     private RectTransform _hud;
     private TextMeshProUGUI _hudText;
     private RectTransform _accessBar;
@@ -449,6 +455,14 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _modelBtn = Ui.Button(bar, "", () => SetPopup(_popup == Popup.Models ? Popup.None : Popup.Models), Ui.Tone.Blue);
         _modelBtn.Layout.preferredWidth = 200 * k;
         _modelBtn.Layout.preferredHeight = h;
+        // Long names (Gemini 4 Hydrogen, Claude Sonnet 5.5) wrap to two lines and shrink to fit.
+        var modelLabel = _modelBtn.Label;
+        modelLabel.enableWordWrapping = true;
+        modelLabel.enableAutoSizing = true;
+        modelLabel.fontSizeMax = GameStyle.BodySize;
+        modelLabel.fontSizeMin = GameStyle.SmallSize * 0.85f;
+        modelLabel.lineSpacing = -20f;
+        modelLabel.overflowMode = TextOverflowModes.Ellipsis;
 
         _effortBtn = Ui.Button(bar, "", () => SetPopup(_popup == Popup.Effort ? Popup.None : Popup.Effort), Ui.Tone.Blue);
         _effortBtn.Layout.preferredWidth = 200 * k;
@@ -458,36 +472,75 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private void BuildUsage(float k)
     {
         var row = Ui.Rect("Usage", _window);
-        Ui.Row(row, 10 * k, expandHeight: false);
-        Ui.Layout(row, minH: GameStyle.SmallSize * 1.6f, prefH: GameStyle.SmallSize * 1.6f, flexH: 0);
-        UsageBar(row, "5-HOUR", k, out _fiveFill, out _fiveText);
-        var gap = Ui.Rect("Gap", row);
-        Ui.Layout(gap, prefW: 30 * k);
-        UsageBar(row, "7-DAY", k, out _sevenFill, out _sevenText);
-        var flex = Ui.Rect("Flex", row);
-        Ui.Layout(flex, flexW: 1);
+        Ui.Row(row, 24 * k, expandHeight: false);
+        Ui.Layout(row, minH: GameStyle.SmallSize * 2f, prefH: GameStyle.SmallSize * 2f, flexH: 0);
+        _five = UsageMeter(row, "5-HOUR", k);
+        _seven = UsageMeter(row, "7-DAY", k);
+        _context = UsageMeter(row, "CONTEXT", k);
     }
 
-    private void UsageBar(RectTransform row, string label, float k, out Image fill, out TextMeshProUGUI text)
+    // Label, a bar about as tall as the text with the percentage inside, and a detail line beside it.
+    // The three meters share the row's width.
+    private Meter UsageMeter(RectTransform row, string label, float k)
     {
-        var l = Ui.Text(row, label, GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft, false, label);
-        Ui.Layout(l, minW: l.preferredWidth + 4);
+        var group = Ui.Rect(label + "Meter", row);
+        Ui.Row(group, 8 * k, expandHeight: false);
+        Ui.Layout(group, flexW: 1, minH: GameStyle.SmallSize * 2f, prefH: GameStyle.SmallSize * 2f);
 
-        var holder = Ui.Rect("BarHolder", row);
-        Ui.Layout(holder, prefW: 220 * k, minW: 120 * k, prefH: GameStyle.SmallSize * 1.6f);
-        var bg = Ui.Rect("BarBg", holder);
-        bg.anchorMin = new Vector2(0, 0.5f);
-        bg.anchorMax = new Vector2(1, 0.5f);
-        bg.sizeDelta = new Vector2(0, 10 * k);
-        Ui.Panel(bg, GameStyle.FieldSprite, Color.Lerp(GameStyle.FieldColor, Color.black, 0.3f));
-        var f = Ui.Rect("Fill", bg);
+        var l = Ui.Text(group, label, GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft, false, "Label");
+        Ui.Layout(l, minW: l.preferredWidth + 2, prefW: l.preferredWidth + 2);
+
+        var holder = Ui.Rect("BarHolder", group);
+        Ui.Layout(holder, minW: 80 * k, prefW: 160 * k, flexW: 1, prefH: GameStyle.SmallSize * 2f);
+        var bar = Ui.Rect("Bar", holder);
+        bar.anchorMin = new Vector2(0, 0.5f);
+        bar.anchorMax = new Vector2(1, 0.5f);
+        bar.sizeDelta = new Vector2(0, GameStyle.SmallSize * 1.35f);
+        Ui.Panel(bar, null, Color.Lerp(GameStyle.FieldColor, Color.black, 0.35f)); // solid: the game's sliced sprites collapse at this size
+        var edge = bar.gameObject.AddComponent<Outline>();
+        edge.effectColor = new Color(1f, 1f, 1f, 0.12f);
+        edge.effectDistance = new Vector2(1, -1);
+
+        var f = Ui.Rect("Fill", bar);
         f.anchorMin = Vector2.zero;
         f.anchorMax = new Vector2(0, 1);
-        f.offsetMin = f.offsetMax = Vector2.zero;
-        fill = Ui.Panel(f, GameStyle.FieldSprite, GameStyle.Good);
+        f.offsetMin = new Vector2(1, 1);
+        f.offsetMax = new Vector2(-1, -1);
+        var fill = Ui.Panel(f, null, GameStyle.Good);
 
-        text = Ui.Text(row, "no data yet", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft, false, "UsageText");
-        Ui.Layout(text, prefW: 230 * k);
+        var pct = Ui.Text(bar, "", GameStyle.SmallSize * 0.95f, Color.white, TextAlignmentOptions.Center, false, "Percent");
+        pct.fontStyle = FontStyles.Bold;
+        Ui.Stretch(pct.rectTransform, 4, 4, 0, 0);
+
+        var detail = Ui.Text(group, "no data yet", GameStyle.SmallSize, GameStyle.DimColor, TextAlignmentOptions.MidlineLeft, false, "Detail");
+        Ui.Layout(detail, minW: 60 * k, prefW: 150 * k);
+        detail.overflowMode = TextOverflowModes.Ellipsis;
+
+        return new Meter { Bar = bar, Fill = fill, Percent = pct, Detail = detail };
+    }
+
+    /// <summary>u = fraction used (0..1), or null for no data.</summary>
+    private static void SetMeter(Meter m, float? u, string detail)
+    {
+        if (u == null)
+        {
+            m.Fill.rectTransform.anchorMax = new Vector2(0, 1);
+            m.Fill.enabled = false;
+            m.Percent.text = "";
+            m.Detail.text = detail ?? "no data yet";
+            return;
+        }
+        float v = Mathf.Clamp01(u.Value);
+        m.Fill.enabled = v > 0f;
+        // A sliver stays visible for small values.
+        float barW = m.Bar.rect.width;
+        float shown = barW > 0 ? Mathf.Max(v, v > 0f ? 4f / barW : 0f) : v;
+        m.Fill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(shown), 1);
+        // Darker than the usual accents so the white percentage stays readable on top.
+        var c = v < 0.6f ? GameStyle.Good : v < 0.85f ? GameStyle.Accent : GameStyle.Danger;
+        m.Fill.color = Color.Lerp(c, Color.black, 0.3f);
+        m.Percent.text = Mathf.RoundToInt(v * 100f) + "%";
+        m.Detail.text = detail ?? "";
     }
 
     // Host only: one row per joining player waiting for Suit AI access.
@@ -748,25 +801,30 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _sendBtn.SetText(_ai.Busy ? "Stop" : "Send");
         _sendBtn.SetTone(_ai.Busy ? Ui.Tone.Danger : Ui.Tone.Accent);
 
-        SetUsage(_fiveFill, _fiveText, _ai.FiveHour, false);
-        SetUsage(_sevenFill, _sevenText, _ai.SevenDay, true);
+        SetUsage(_five, _ai.FiveHour, false);
+        SetUsage(_seven, _ai.SevenDay, true);
+        SetContext(_ai.Active);
     }
 
-    private static void SetUsage(Image fill, TextMeshProUGUI text, UsageWindow w, bool weekly)
+    private static void SetUsage(Meter m, UsageWindow w, bool weekly)
     {
-        if (w == null)
-        {
-            fill.rectTransform.anchorMax = new Vector2(0, 1);
-            text.text = "no data yet";
-            return;
-        }
+        if (w == null) { SetMeter(m, null, null); return; }
         var reset = DateTimeOffset.FromUnixTimeSeconds(w.ResetsAt).ToLocalTime();
         bool expired = w.ResetsAt > 0 && reset < DateTimeOffset.Now;
-        float u = expired ? 0f : Mathf.Clamp01(w.Utilization);
-        fill.rectTransform.anchorMax = new Vector2(u, 1);
-        fill.color = u < 0.6f ? GameStyle.Good : u < 0.85f ? GameStyle.Accent : GameStyle.Danger;
-        text.text = expired ? "reset" : $"{Mathf.RoundToInt(u * 100f)}%  ·  resets {(weekly ? reset.ToString("ddd h:mm tt", CultureInfo.InvariantCulture) : reset.ToString("h:mm tt", CultureInfo.InvariantCulture))}";
+        string when = w.ResetsAt <= 0 ? "" : "resets " + reset.ToString(weekly ? "ddd h:mm tt" : "h:mm tt", CultureInfo.InvariantCulture);
+        SetMeter(m, expired ? 0f : w.Utilization, expired ? "reset" : when);
     }
+
+    private void SetContext(SessionInfo s)
+    {
+        if (s == null || s.ContextSize <= 0) { SetMeter(_context, null, null); return; }
+        SetMeter(_context, (float)s.ContextUsed / s.ContextSize, $"{Tokens(s.ContextUsed)} / {Tokens(s.ContextSize)}");
+    }
+
+    private static string Tokens(long n) =>
+        n >= 1_000_000 ? (n / 1_000_000f).ToString(n % 1_000_000 == 0 ? "0" : "0.#", CultureInfo.InvariantCulture) + "M"
+        : n >= 1000 ? (n / 1000f).ToString("0", CultureInfo.InvariantCulture) + "k"
+        : n.ToString(CultureInfo.InvariantCulture);
 
     private void UpdateHud()
     {
@@ -1010,10 +1068,13 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             Ui.Text(_listContent, "Thinking effort for this session. Higher thinks longer and uses more of your limits.", GameStyle.SmallSize, GameStyle.DimColor);
             var cur = _ai.Active != null ? _ai.Active.Effort : SuitAiConfig.DefaultEffort.Value;
             if (string.IsNullOrEmpty(cur)) cur = null;
+            var agyEffort = SuitAiController.IsAgy(_ai.Active?.Model);
             foreach (var opt in new string[] { null }.Concat(SuitAiController.Efforts))
             {
                 var value = opt;
-                var label = SuitAiController.EffortLabel(value) + (value == null ? "   <color=#8A93A3>Claude Code default</color>" : "");
+                var label = SuitAiController.EffortLabel(value)
+                    + (value == null ? $"   <color=#8A93A3>{(agyEffort ? "Antigravity" : "Claude Code")} default</color>" : "")
+                    + (agyEffort && value == "max" ? "   <color=#8A93A3>same as Xhigh in Antigravity</color>" : "");
                 var b = Ui.Button(_listContent, label, () =>
                 {
                     _ai.SetEffort(value);
@@ -1028,12 +1089,35 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
         if (_popup == Popup.Models)
         {
-            Ui.Text(_listContent, "Model for this session. Changing it keeps the conversation.", GameStyle.SmallSize, GameStyle.DimColor);
+            // Only models whose program is installed on this PC. Through the host (HOST PC), the host's Claude models.
+            // Antigravity runs on this PC for the local player only, never through the host.
+            bool local = _ai is SuitAiController c && c.IsLocal;
+            bool claude = !local || SuitAiConfig.ResolveClaudePath() != null;
+            bool agy = local && SuitAiConfig.ResolveAgyPath() != null;
+            if (!claude && !agy)
+            {
+                Ui.Text(_listContent, "No AI program found on this PC. Install Claude Code (then run claude and type /login), or the Google Antigravity CLI (then run agy once to sign in). Then reopen this list.",
+                    GameStyle.SmallSize, GameStyle.DimColor);
+                return;
+            }
+            Ui.Text(_listContent, claude && agy
+                ? "Model for this session. Changing it keeps the conversation; switching between Claude Code and Antigravity starts a new session."
+                : "Model for this session. Changing it keeps the conversation.", GameStyle.SmallSize, GameStyle.DimColor);
             var current = _ai.Active?.Model ?? SuitAiConfig.DefaultModel.Value;
-            foreach (var m in SuitAiController.Models)
+            var groups = new List<(string provider, IEnumerable<ModelOption> models)>();
+            if (claude) groups.Add(("Claude Code", SuitAiController.Models));
+            if (agy) groups.Add(("Antigravity", SuitAiController.AgyModels));
+            foreach (var (provider, models) in groups)
+            {
+                if (groups.Count > 1) Ui.Text(_listContent, $"<b>{provider.ToUpperInvariant()}</b>", GameStyle.SmallSize, GameStyle.DimColor);
+                foreach (var m in models) ModelButton(m, provider == "Claude Code" ? m.Alias : "");
+            }
+            return;
+
+            void ModelButton(ModelOption m, string tag)
             {
                 var alias = m.Alias;
-                var b = Ui.Button(_listContent, $"{m.Label}   <color=#8A93A3>{m.Alias}</color>", () =>
+                var b = Ui.Button(_listContent, tag.Length == 0 ? m.Label : $"{m.Label}   <color=#8A93A3>{tag}</color>", () =>
                 {
                     _ai.SetModel(alias);
                     SuitAiConfig.DefaultModel.Value = alias;
@@ -1042,7 +1126,6 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
                 }, alias == current ? Ui.Tone.Blue : Ui.Tone.Normal, align: TextAlignmentOptions.MidlineLeft);
                 b.Layout.preferredHeight = h;
             }
-            return;
         }
 
         foreach (var s in _ai.Sessions.ToList())

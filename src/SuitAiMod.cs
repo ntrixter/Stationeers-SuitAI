@@ -60,6 +60,7 @@ public static class SuitAiConfig
     public static ConfigFile File;
     public static ConfigEntry<KeyboardShortcut> Hotkey;
     public static ConfigEntry<string> ClaudePath;
+    public static ConfigEntry<string> AgyPath;
     public static ConfigEntry<string> WorkingDirectory;
     public static ConfigEntry<string> StationMcpServerPath;
     public static ConfigEntry<string> DefaultModel;
@@ -83,11 +84,13 @@ public static class SuitAiConfig
         Hotkey = File.Bind("General", "Hotkey", new KeyboardShortcut(KeyCode.F6), "Opens and closes the suit AI panel.");
         ClaudePath = File.Bind("General", "ClaudePath", "",
             "Full path to claude.exe. Empty = %USERPROFILE%\\.local\\bin\\claude.exe, then PATH.");
+        AgyPath = File.Bind("General", "AgyPath", "",
+            "Full path to agy.exe (Google Antigravity CLI), for the Antigravity models. Empty = %LOCALAPPDATA%\\agy\\bin\\agy.exe, then PATH.");
         WorkingDirectory = File.Bind("General", "WorkingDirectory", "",
             "Folder Claude runs in. Its CLAUDE.md and docs are loaded. Empty = BepInEx\\config\\SuitAI\\workspace.");
         StationMcpServerPath = File.Bind("General", "StationMcpServerPath", "",
             "Full path to StationMCP.Server.exe. Empty = copy the 'stationeers' server from %USERPROFILE%\\.claude.json.");
-        DefaultModel = File.Bind("General", "DefaultModel", "sonnet", "Model alias for new sessions: opus, sonnet, haiku or fable.");
+        DefaultModel = File.Bind("General", "DefaultModel", "sonnet", "Model alias for new sessions: opus, sonnet, haiku or fable, or agy:<model> for Antigravity (e.g. agy:gemini-4-neon).");
         DefaultEffort = File.Bind("General", "DefaultEffort", "",
             "Thinking effort for new sessions: low, medium, high, xhigh or max. Empty = Claude Code's default.");
         WriteApproval = File.Bind("General", "WriteApproval", "Ask",
@@ -148,6 +151,24 @@ public static class SuitAiConfig
         if (string.IsNullOrWhiteSpace(dir)) dir = Path.Combine(DataDir, "workspace");
         Directory.CreateDirectory(dir);
         return Path.GetFullPath(dir);
+    }
+
+    public static string ResolveAgyPath()
+    {
+        var p = AgyPath.Value;
+        if (!string.IsNullOrWhiteSpace(p)) return System.IO.File.Exists(p) ? p : null;
+        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
+        if (System.IO.File.Exists(local)) return local;
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        {
+            try
+            {
+                var c = Path.Combine(dir.Trim(), "agy.exe");
+                if (System.IO.File.Exists(c)) return c;
+            }
+            catch { }
+        }
+        return null;
     }
 
     public static string ResolveClaudePath()

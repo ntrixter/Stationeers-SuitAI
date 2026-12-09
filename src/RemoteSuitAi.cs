@@ -299,6 +299,8 @@ internal sealed class RemoteSuitAi : ISuitAi
                 s.Model = (string)t["model"];
                 s.Effort = (string)t["effort"];
                 s.LastUsed = (DateTime?)t["used"] ?? DateTime.Now;
+                s.ContextUsed = (long?)t["cu"] ?? 0;
+                s.ContextSize = (long?)t["cs"] ?? 0;
                 _sessions.Add(s);
             }
 

@@ -76,6 +76,7 @@ public sealed class ClaudeProcess : IDisposable
     }
 
     public bool TryRead(out string line) => _lines.TryDequeue(out line);
+    public bool HasLines => !_lines.IsEmpty;
 
     public string DrainStderr()
     {
