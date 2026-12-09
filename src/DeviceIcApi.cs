@@ -92,7 +92,7 @@ internal static class DeviceIcApi
     private static bool IsWornSuit(Thing t) =>
         t is ISuit && Human.AllHumans.Any(h => h != null && h.SuitSlot?.Get() == t);
 
-    private static ProgrammableChip ChipOf(Thing t)
+    internal static ProgrammableChip ChipOf(Thing t)
     {
         if (t?.Slots == null) return null;
         foreach (var s in t.Slots)

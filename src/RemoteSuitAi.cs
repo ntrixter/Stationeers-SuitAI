@@ -175,6 +175,7 @@ internal sealed class RemoteSuitAi : ISuitAi
                 case "state": if (_access == "allowed") Apply(o); break;
                 case "mcp-r": _relay.Complete((int?)o["id"] ?? 0, (string)o["r"]); break;
                 case "suit-r": SuitMcp.CompleteRelayed(o); break;
+                case "ic-lines": IcWatch.ApplyFromHost(o); break;
             }
         });
         bool linked = SuitAiNet.ClientEncrypted && !VersionMismatch;
@@ -325,6 +326,8 @@ internal sealed class RemoteSuitAi : ISuitAi
                 e.Kind = (EntryKind)(int)t["k"];
                 e.Text = (string)t["t"] ?? "";
                 e.Version = (int)t["v"];
+                e.IcRef = long.TryParse((string)t["ic"], out var icRef) ? icRef : 0;
+                e.IcPlayer = (string)t["ip"];
                 bool pending = (bool?)t["a"] == true;
                 if (pending) e.Approval ??= new PendingApproval();
                 else if (e.Approval != null) e.Approval.Resolved = true;

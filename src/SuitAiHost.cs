@@ -63,6 +63,7 @@ internal static class SuitAiHost
         }
 
         foreach (var p in Players.Values) p.Ai.Update();
+        IcWatch.HostTick(k => NetworkBase.Clients.Any(c => c.connectionId == k && c.state == ClientState.Ready));
 
         if (now < _nextSend) return;
         _nextSend = now + 0.15f;
@@ -116,6 +117,11 @@ internal static class SuitAiHost
         if (op == "suit-pref")
         {
             SuitApi.SetPrefs(from.Key, (bool?)o["edit"] != false, (bool?)o["share"] != false);
+            return;
+        }
+        if (op == "ic-watch")
+        {
+            IcWatch.HostAsk(from.Key, o);
             return;
         }
         if (op == "want-host")
@@ -220,6 +226,8 @@ internal static class SuitAiHost
                     ["t"] = e.Text,
                     ["v"] = e.Version,
                     ["a"] = e.Approval != null && !e.Approval.Resolved,
+                    ["ic"] = e.IcRef == 0 ? null : (JToken)e.IcRef.ToString(),
+                    ["ip"] = e.IcPlayer,
                 });
             }
         }

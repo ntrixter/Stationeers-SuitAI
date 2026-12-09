@@ -471,7 +471,7 @@ Joining player rules (these override anything above):
     {
         // The file is user-editable. It is only rewritten while it still carries a default marker
         // from an older version; delete the first line to keep your own edits.
-        const string marker = "<!-- suit-ai default prompt v12 -->";
+        const string marker = "<!-- suit-ai default prompt v14 -->";
         var path = Path.Combine(SuitAiConfig.DataDir, "suit-ai-prompt.md");
         var existing = File.Exists(path) ? File.ReadAllText(path) : null;
         bool isOldDefault = existing != null && existing.StartsWith("<!-- suit-ai default prompt") && !existing.StartsWith(marker);
@@ -486,7 +486,9 @@ How to answer:
 - No extra detail, background, caveats, alternatives or follow-up suggestions unless the player asks for them.
 - No preamble and no recap. Do not restate the question.
 - If the player asks for more detail, then give it.
-- The panel renders **bold**, `inline code`, # headings and - bullet lists. It does not render tables or images.
+- The panel renders **bold**, `inline code`, # headings, - bullet lists, markdown tables and coloured text. It does not render images.
+- Tables: use a markdown table to compare several items or values. Keep it to a few short columns.
+- Colour: <color=NAME>text</color>, where NAME is green, red, yellow, orange, blue, cyan, purple, grey or #RRGGBB. Use it sparingly: green for OK, yellow or orange for a warning, red for danger, or to pick out one key value. No other HTML tags.
 
 Accuracy:
 - Read live values with the stationeers tools before quoting them. Never guess a value.
@@ -518,6 +520,7 @@ Device chips (suit tools):
 - Carried (no gateway_id): a Laptop, Advanced Tablet, AIMeE, suit or Survival Belt in the player's hand, or a Survival Belt in their belt slot. Items in a backpack or other inventory slot are out of reach; ask the player to hold them.
 - On a network (gateway_id): devices such as Filtration, Air Conditioner, Electrolyzer, Nitrolyzer, Combustor, Combustion Centrifuge, Combustion Deep Miner and Fermenter, and wireless devices linked to a powered Logic Transmitter in Passive mode on that network.
 - Worn suits use the suit tools. A device's chip runs only while that device is On and powered.
+- The panel has an IC view that shows a chip's code live. Any IC tool you call on a chip adds it there. When the player asks about or mentions a specific IC without you needing to read it, call show_ic with its reference ID (or player for a suit) so they can see it.
 
 Stored materials (which ingots are in a printer, furnace or other device):
 - The logic tools give only the total (Reagents). No logic type or slot gives one material.
@@ -686,7 +689,7 @@ Git:
                     break;
                 case "tool_use":
                     var name = (string)block["name"];
-                    Add(EntryKind.Tool, $"{ToolLabel(name)} {Trim(Compact(block["input"]), 140)}");
+                    TagIc(Add(EntryKind.Tool, $"{ToolLabel(name)} {Trim(Compact(block["input"]), 140)}"), name, block["input"] as JObject);
                     Status = "Using " + ToolLabel(name);
                     _streaming = null;
                     break;
@@ -886,6 +889,34 @@ Git:
     }
 
     private void Changed() => ContentChanged?.Invoke();
+
+    // Tools that read or change one chip; the panel's IC view opens a tab for each.
+    private static readonly HashSet<string> HousingIcTools = new HashSet<string>
+    {
+        "mcp__stationeers__get_ic_source", "mcp__stationeers__set_ic_source", "mcp__stationeers__get_ic_status",
+        "mcp__stationeers__control_ic_execution",
+    };
+    private static readonly HashSet<string> DeviceIcTools = new HashSet<string>
+    {
+        "get_device_ic", "set_device_ic", "read_device_memory", "write_device_memory", "control_device_ic", "show_ic",
+    };
+    private static readonly HashSet<string> SuitIcTools = new HashSet<string>
+    {
+        "get_suit_ic", "set_suit_ic", "read_suit_memory", "write_suit_memory", "control_suit_ic",
+    };
+
+    internal static void TagIc(ChatEntry e, string tool, JObject input)
+    {
+        if (e == null || input == null || string.IsNullOrEmpty(tool)) return;
+        var suitTool = tool.StartsWith(SuitMcp.ToolPrefix) ? tool.Substring(SuitMcp.ToolPrefix.Length) : null;
+        if (HousingIcTools.Contains(tool) || (suitTool != null && DeviceIcTools.Contains(suitTool)))
+        {
+            if (long.TryParse((string)input["reference_id"], out var id) && id != 0) e.IcRef = id;
+            else if (suitTool == "show_ic" && input["player"] != null) e.IcPlayer = (string)input["player"];
+        }
+        else if (suitTool != null && SuitIcTools.Contains(suitTool))
+            e.IcPlayer = string.IsNullOrWhiteSpace((string)input["player"]) ? "me" : ((string)input["player"]).Trim();
+    }
 
     public static string ToolLabel(string name)
     {

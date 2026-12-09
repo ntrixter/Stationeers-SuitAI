@@ -241,9 +241,29 @@ internal static class SuitApi
             case "read_suit_memory": return ReadMemory(Find(c, args), args);
             case "write_suit_memory": return WriteMemory(c, Find(c, args), args);
             case "control_suit_ic": return ControlIc(c, Find(c, args), args);
+            case "show_ic": return ShowIc(c, args);
         }
         if (Array.IndexOf(DeviceIcApi.Tools, tool) >= 0) return DeviceIcApi.Call(c, tool, args);
         throw new ToolError("Unknown suit tool: " + tool);
+    }
+
+    // Only confirms the chip exists; the panel reads it. The source is not returned, so this reaches no more than the IC view shows.
+    private static JObject ShowIc(SuitCaller c, JObject args)
+    {
+        Thing holder;
+        if (long.TryParse((string)args["reference_id"], out var id) && id != 0)
+            holder = Referencable.Find<Thing>(id) ?? throw new ToolError($"No device has reference ID {id}.");
+        else
+            holder = Find(c, args).Suit;
+        var chip = DeviceIcApi.ChipOf(holder);
+        if (holder is not ICircuitHolder && chip == null) throw new ToolError($"{holder.DisplayName} ({holder.ReferenceId}) has no chip slot.");
+        return new JObject
+        {
+            ["shown"] = true,
+            ["reference_id"] = holder.ReferenceId.ToString(),
+            ["name"] = holder.DisplayName,
+            ["chip_inserted"] = chip != null,
+        };
     }
 
     private static JObject ListSuits(SuitCaller c)

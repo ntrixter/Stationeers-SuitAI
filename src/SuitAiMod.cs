@@ -75,6 +75,13 @@ public static class SuitAiConfig
     public static ConfigEntry<string> GuestClaude;
     public static ConfigEntry<bool> SuitEdit;
     public static ConfigEntry<bool> SuitShare;
+    public static ConfigEntry<string> Palette;
+    public static ConfigEntry<string> CustomPalette;
+    public static ConfigEntry<bool> Sound;
+    public static ConfigEntry<float> SoundVolume;
+    public static ConfigEntry<bool> Toasts;
+    public static ConfigEntry<float> ToastSeconds;
+    public static ConfigEntry<float> IcWidth;
 
     public static string DataDir { get; private set; }
 
@@ -96,8 +103,22 @@ public static class SuitAiConfig
         WriteApproval = File.Bind("General", "WriteApproval", "Ask",
             new ConfigDescription("Ask = Approve/Deny prompt for writes. Auto = approve writes automatically.",
                 new AcceptableValueList<string>("Ask", "Auto")));
-        UiScale = File.Bind("Appearance", "UiScale", 1f, "Panel scale.");
-        ShowSteps = File.Bind("Appearance", "ShowSteps", true, "Show Claude's tool steps (the blue lines) in the chat.");
+        UiScale = File.Bind("Appearance", "UiScale", 1f,
+            new ConfigDescription("Panel scale.", new AcceptableValueRange<float>(0.6f, 1.6f)));
+        ShowSteps = File.Bind("Appearance", "ShowSteps", true, "Show the line of tool steps under each reply in the chat.");
+        Palette = File.Bind("Appearance", "Palette", "P1",
+            new ConfigDescription("Panel colours: P1 Teal visor, P2 Ice blue, P3 Green phosphor, P4 Amber phosphor, P5 Graphite + orange, P6 Violet ops, or Custom (uses CustomPalette).",
+                new AcceptableValueList<string>("P1", "P2", "P3", "P4", "P5", "P6", "Custom")));
+        CustomPalette = File.Bind("Appearance", "CustomPalette", Theme.DefaultCustom,
+            "Seven hex colours for Palette = Custom, in this order: background, line, text, dim, highlight, warning, danger.");
+        Sound = File.Bind("Alerts", "Sound", true, "Play a sound when a reply arrives or an approval is waiting while the panel is closed.");
+        SoundVolume = File.Bind("Alerts", "SoundVolume", 0.7f,
+            new ConfigDescription("Alert sound volume, times the game's own volume.", new AcceptableValueRange<float>(0f, 1f)));
+        Toasts = File.Bind("Alerts", "Toasts", true, "Show short one-line notices at the top of the screen while the panel is closed.");
+        ToastSeconds = File.Bind("Alerts", "ToastSeconds", 6f,
+            new ConfigDescription("How long reply notices stay on screen. Approvals and access requests stay until handled.", new AcceptableValueRange<float>(2f, 30f)));
+        IcWidth = File.Bind("Appearance", "IcWidth", 0f,
+            "Width of the IC view in the panel. Set by dragging the line between the chat and the IC view. 0 = default.");
         FontName = File.Bind("Appearance", "FontName", "",
             "Name of a game font to use for the panel. Empty = auto. Available names are logged at startup.");
 

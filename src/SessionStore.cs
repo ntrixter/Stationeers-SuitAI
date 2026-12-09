@@ -13,6 +13,10 @@ public sealed class ChatEntry
 {
     public EntryKind Kind;
     public string Text;
+    /// <summary>Tool steps that touch an IC: the chip holder's reference ID (housing, device, suit), or 0.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public long IcRef;
+    /// <summary>Suit tool steps: the player argument ('me', a name or a reference ID), resolved where the panel shows it.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public string IcPlayer;
 
     [JsonIgnore] public PendingApproval Approval;
     [JsonIgnore] public int Version;
@@ -46,6 +50,8 @@ public sealed class SessionInfo
     public DateTime Created;
     public DateTime LastUsed;
     public bool Named;
+    /// <summary>IC tabs the player closed in this session's IC view.</summary>
+    public List<long> ClosedIcs;
 
     [JsonIgnore] public List<ChatEntry> Log;
 }

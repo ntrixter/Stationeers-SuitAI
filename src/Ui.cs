@@ -7,7 +7,7 @@ using UnityEngine.UI;
 
 namespace SuitAI;
 
-/// <summary>Small uGUI construction helpers styled with <see cref="GameStyle"/>.</summary>
+/// <summary>Small uGUI construction helpers in the Suit HUD style (colours from <see cref="Theme"/>).</summary>
 internal static class Ui
 {
     public static RectTransform Rect(string name, Transform parent)
@@ -27,13 +27,53 @@ internal static class Ui
         rt.offsetMax = new Vector2(-r, -t);
     }
 
-    public static Image Panel(RectTransform rt, Sprite sprite, Color color, Image.Type type = Image.Type.Sliced, float ppu = 1f)
+    /// <summary>A flat filled rect.</summary>
+    public static Image Fill(RectTransform rt, Color color)
     {
-        var img = rt.gameObject.AddComponent<Image>();
-        img.sprite = sprite;
-        img.type = sprite ? type : Image.Type.Simple;
-        img.pixelsPerUnitMultiplier = ppu <= 0 ? 1f : ppu;
+        var img = rt.gameObject.GetComponent<Image>() ?? rt.gameObject.AddComponent<Image>();
+        img.sprite = null;
+        img.type = Image.Type.Simple;
         img.color = color;
+        return img;
+    }
+
+    /// <summary>A 1px outline drawn over the rect, ignored by layout and raycasts.</summary>
+    public static Image Outline(RectTransform rt, Color color, string name = "Outline")
+    {
+        var o = Rect(name, rt);
+        Stretch(o);
+        o.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+        var img = o.gameObject.AddComponent<Image>();
+        img.sprite = Sprites.Frame;
+        img.type = Image.Type.Sliced;
+        img.fillCenter = false;
+        img.color = color;
+        img.raycastTarget = false;
+        return img;
+    }
+
+    /// <summary>A filled rect with a 1px outline.</summary>
+    public static Image Box(RectTransform rt, Color fill, Color line)
+    {
+        var img = Fill(rt, fill);
+        Outline(rt, line);
+        return img;
+    }
+
+    /// <summary>A filled rect with a coloured bar on its left edge (player messages, notices).</summary>
+    public static Image LeftBar(RectTransform rt, Color fill, Color bar, float width = 2f)
+    {
+        var img = Fill(rt, fill);
+        var b = Rect("Bar", rt);
+        b.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+        b.anchorMin = new Vector2(0, 0);
+        b.anchorMax = new Vector2(0, 1);
+        b.pivot = new Vector2(0, 0.5f);
+        b.sizeDelta = new Vector2(width, 0);
+        b.anchoredPosition = Vector2.zero;
+        var bi = b.gameObject.AddComponent<Image>();
+        bi.color = bar;
+        bi.raycastTarget = false;
         return img;
     }
 
@@ -91,56 +131,98 @@ internal static class Ui
         return v;
     }
 
-    public enum Tone { Normal, Accent, Blue, Danger, Selected }
+    public enum Tone { Normal, Accent, Warn, Danger, Selected, Ghost }
 
     public sealed class Btn
     {
         public Button Button;
         public Image Image;
+        public Image Edge;
         public TextMeshProUGUI Label;
         public LayoutElement Layout;
+        public Image Icon;
+        public Tone Tone;
 
-        public void SetTone(Tone tone) => ApplyTone(Image, Button, tone);
-        public void SetText(string s) => Label.text = s;
-        public void SetInteractable(bool on) => Button.interactable = on;
+        public void SetTone(Tone tone) { Tone = tone; ApplyTone(this, tone); }
+        public void SetText(string s) { if (Label.text != s) Label.text = s; }
+        public void SetInteractable(bool on)
+        {
+            if (Button.interactable == on) return;
+            Button.interactable = on;
+            ApplyTone(this, Tone);
+        }
+        /// <summary>Width that fits the label, for chips in a row.</summary>
+        public void FitWidth(float pad, float min = 0f)
+        {
+            Label.ForceMeshUpdate();
+            Layout.preferredWidth = Mathf.Max(min, Label.preferredWidth + pad * 2f);
+            Layout.minWidth = Layout.preferredWidth;
+        }
     }
 
+    /// <summary>A chip button: dark fill, 1px outline, coloured by tone.</summary>
     public static Btn Button(Transform parent, string label, Action onClick, Tone tone = Tone.Normal,
-        float size = -1, TextAlignmentOptions align = TextAlignmentOptions.Center, string name = "Button")
+        float size = -1, TextAlignmentOptions align = TextAlignmentOptions.Center, string name = "Button", bool mono = false)
     {
         var rt = Rect(name, parent);
-        var img = Panel(rt, GameStyle.ButtonSprite, GameStyle.ButtonColor, GameStyle.ButtonType, GameStyle.ButtonPpu);
+        var img = Fill(rt, Color.white);
+        var edge = Outline(rt, Theme.Line);
         var b = rt.gameObject.AddComponent<Button>();
         b.targetGraphic = img;
+        b.navigation = new Navigation { mode = Navigation.Mode.None };
         b.onClick.AddListener(() => onClick?.Invoke());
-        var t = Text(rt, label, size > 0 ? size : GameStyle.BodySize, GameStyle.TextColor, align, false, "Label");
-        t.characterSpacing = GameStyle.TitleSpacing * 0.5f;
-        Stretch(t.rectTransform, 14, 14, 4, 4);
-        var btn = new Btn { Button = b, Image = img, Label = t, Layout = Layout(b) };
+        var t = Text(rt, label, size > 0 ? size : GameStyle.BodySize, Theme.Text, align, false, "Label");
+        t.characterSpacing = mono ? 0f : 2f;
+        Stretch(t.rectTransform, 10, 10, 2, 2);
+        var btn = new Btn { Button = b, Image = img, Edge = edge, Label = t, Layout = Layout(b) };
         btn.SetTone(tone);
         return btn;
     }
 
-    public static void ApplyTone(Image img, Button b, Tone tone)
+    /// <summary>A square chip with an icon instead of a label.</summary>
+    public static Btn IconButton(Transform parent, Sprite icon, Action onClick, float size, Tone tone = Tone.Normal, string name = "IconButton")
     {
-        Color baseColor = tone switch
+        var btn = Button(parent, "", onClick, tone, name: name);
+        var ic = Rect("Icon", btn.Button.transform);
+        ic.anchorMin = ic.anchorMax = new Vector2(0.5f, 0.5f);
+        ic.sizeDelta = new Vector2(size * 0.62f, size * 0.62f);
+        ic.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+        var img = ic.gameObject.AddComponent<Image>();
+        img.sprite = icon;
+        img.raycastTarget = false;
+        btn.Icon = img;
+        btn.Layout.minWidth = btn.Layout.preferredWidth = size;
+        btn.Layout.minHeight = btn.Layout.preferredHeight = size;
+        btn.SetTone(tone);
+        return btn;
+    }
+
+    public static void ApplyTone(Btn btn, Tone tone)
+    {
+        Color fill = Theme.Current.Bg, line = Theme.Line, text = Theme.Text;
+        switch (tone)
         {
-            Tone.Accent => GameStyle.Accent,
-            Tone.Blue => GameStyle.AccentBlue,
-            Tone.Danger => GameStyle.Danger,
-            Tone.Selected => Color.Lerp(GameStyle.ButtonColor, Color.white, 0.18f),
-            _ => GameStyle.ButtonColor,
-        };
-        img.color = Color.white;
-        var cb = GameStyle.ButtonColors;
-        cb.normalColor = baseColor;
-        cb.highlightedColor = Color.Lerp(baseColor, Color.white, 0.15f);
-        cb.selectedColor = baseColor;
-        cb.pressedColor = Color.Lerp(baseColor, Color.black, 0.2f);
-        cb.disabledColor = Color.Lerp(baseColor, Color.black, 0.45f);
+            case Tone.Accent: line = Theme.Accent; text = Theme.Accent; break;
+            case Tone.Warn: line = Color.Lerp(Theme.Current.Bg, Theme.Warn, 0.6f); text = Theme.Warn; break;
+            case Tone.Danger: line = Color.Lerp(Theme.Current.Bg, Theme.Danger, 0.7f); text = Theme.Danger; break;
+            case Tone.Selected: fill = Theme.Tint; line = Theme.Accent; text = Theme.Text; break;
+            case Tone.Ghost: fill = Theme.WithAlpha(Theme.Line, 0f); line = Color.clear; text = Theme.Dim; break;
+            default: text = Color.Lerp(Theme.Dim, Theme.Text, 0.45f); break;
+        }
+        if (!btn.Button.interactable) { text = Color.Lerp(text, Theme.Current.Bg, 0.55f); line = Color.Lerp(line, Theme.Current.Bg, 0.5f); }
+        btn.Image.color = Color.white;
+        var cb = ColorBlock.defaultColorBlock;
+        cb.normalColor = fill;
+        cb.highlightedColor = Color.Lerp(fill, Theme.Line, 0.8f);
+        cb.selectedColor = fill;
+        cb.pressedColor = Color.Lerp(fill, Theme.Accent, 0.25f);
+        cb.disabledColor = fill;
         cb.colorMultiplier = 1f;
-        cb.fadeDuration = 0.08f;
-        b.colors = cb;
+        cb.fadeDuration = 0.06f;
+        btn.Button.colors = cb;
+        if (btn.Edge) btn.Edge.color = line;
+        btn.Label.color = text;
+        if (btn.Icon) btn.Icon.color = text;
     }
 
     public static ScrollRect Scroll(RectTransform host, out RectTransform content)
@@ -167,27 +249,35 @@ internal static class Ui
         scroll.viewport = viewport;
         scroll.content = content;
 
-        Scrollbar bar = null;
-        if (GameStyle.ScrollbarTemplate)
-        {
-            var clone = UnityEngine.Object.Instantiate(GameStyle.ScrollbarTemplate, host, false);
-            clone.name = "Scrollbar";
-            clone.SetActive(true);
-            bar = clone.GetComponent<Scrollbar>();
-            bar.onValueChanged = new Scrollbar.ScrollEvent();
-            var brt = (RectTransform)clone.transform;
-            brt.anchorMin = new Vector2(1, 0);
-            brt.anchorMax = new Vector2(1, 1);
-            brt.pivot = new Vector2(1, 0.5f);
-            brt.anchoredPosition = Vector2.zero;
-            brt.sizeDelta = new Vector2(Mathf.Clamp(brt.sizeDelta.x, 10f, 24f), 0);
-        }
-        if (bar)
-        {
-            scroll.verticalScrollbar = bar;
-            scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport;
-            scroll.verticalScrollbarSpacing = 6f;
-        }
+        // A thin scrollbar of our own: track hidden, handle in the line colour.
+        var barRt = Rect("Scrollbar", host);
+        barRt.anchorMin = new Vector2(1, 0);
+        barRt.anchorMax = new Vector2(1, 1);
+        barRt.pivot = new Vector2(1, 0.5f);
+        barRt.sizeDelta = new Vector2(6, 0);
+        barRt.anchoredPosition = Vector2.zero;
+        var track = barRt.gameObject.AddComponent<Image>();
+        track.color = new Color(0, 0, 0, 0.001f);
+        var area = Rect("Sliding Area", barRt);
+        Stretch(area);
+        var handle = Rect("Handle", area);
+        Stretch(handle);
+        var hImg = handle.gameObject.AddComponent<Image>();
+        hImg.color = Theme.Line;
+        var bar = barRt.gameObject.AddComponent<Scrollbar>();
+        bar.handleRect = handle;
+        bar.targetGraphic = hImg;
+        bar.direction = Scrollbar.Direction.BottomToTop;
+        var cb = ColorBlock.defaultColorBlock;
+        cb.normalColor = Color.white;
+        cb.highlightedColor = new Color(1.4f, 1.4f, 1.4f, 1f);
+        cb.pressedColor = new Color(1.6f, 1.6f, 1.6f, 1f);
+        bar.colors = cb;
+        bar.navigation = new Navigation { mode = Navigation.Mode.None };
+
+        scroll.verticalScrollbar = bar;
+        scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport;
+        scroll.verticalScrollbarSpacing = 6f;
         return scroll;
     }
 
@@ -227,5 +317,57 @@ internal sealed class DragResizer : MonoBehaviour, IDragHandler
         var size = Target.sizeDelta + new Vector2(d.x, -d.y);
         Target.sizeDelta = Vector2.Max(size, Min);
         Changed?.Invoke();
+    }
+}
+
+/// <summary>Vertical divider: dragging it left widens the pane to its right.</summary>
+internal sealed class PaneSplitter : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler, IPointerEnterHandler, IPointerExitHandler
+{
+    public RectTransform Space;
+    public Image Grip;
+    public Color Normal, Hot;
+    public Func<float> GetWidth;
+    public Action<float> SetWidth;
+    public Action Done;
+
+    private float _startX, _startW;
+    private bool _dragging, _hover;
+
+    private bool Local(PointerEventData e, out float x)
+    {
+        x = 0;
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(Space, e.position, e.pressEventCamera, out var p)) return false;
+        x = p.x;
+        return true;
+    }
+
+    public void OnBeginDrag(PointerEventData e)
+    {
+        if (!Local(e, out _startX)) return;
+        _startW = GetWidth();
+        _dragging = true;
+        Paint();
+    }
+
+    public void OnDrag(PointerEventData e)
+    {
+        if (!_dragging || !Local(e, out var x)) return;
+        SetWidth(_startW - (x - _startX));
+    }
+
+    public void OnEndDrag(PointerEventData e)
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        Paint();
+        Done?.Invoke();
+    }
+
+    public void OnPointerEnter(PointerEventData e) { _hover = true; Paint(); }
+    public void OnPointerExit(PointerEventData e) { _hover = false; Paint(); }
+
+    private void Paint()
+    {
+        if (Grip) Grip.color = _dragging || _hover ? Hot : Normal;
     }
 }

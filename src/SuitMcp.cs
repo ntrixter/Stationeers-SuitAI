@@ -530,5 +530,11 @@ internal static class SuitMcp
                 ["reference_id"] = DeviceProp(),
                 ["action"] = new JObject { ["type"] = "string", ["enum"] = new JArray("pause", "resume") },
             }, "reference_id", "action"),
+        Tool("show_ic", "Open a chip in the player's IC view (a live, read-only view of its code beside the chat) without reading it yourself. Use when the player asks about or mentions a specific IC. Give reference_id for an IC Housing or any device with a chip slot, or player for a worn suit.",
+            new JObject
+            {
+                ["reference_id"] = new JObject { ["type"] = "string", ["description"] = "Reference ID of an IC Housing or a device with a chip slot." },
+                ["player"] = PlayerProp(),
+            }),
     };
 }

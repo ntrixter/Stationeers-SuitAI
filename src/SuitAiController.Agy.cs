@@ -150,7 +150,7 @@ Running in Google Antigravity (agy), not Claude Code:
         {
             var (tool, input, isRead) = MapAgyTool(tc);
             if (isRead && AgyPaths(tc).Any(p => p.StartsWith(AgyHome + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))) return;
-            Add(EntryKind.Tool, $"{ToolLabel(tool)} {Trim(Compact(input), 140)}");
+            TagIc(Add(EntryKind.Tool, $"{ToolLabel(tool)} {Trim(Compact(input), 140)}"), tool, input as JObject);
             Status = "Using " + ToolLabel(tool);
             _streaming = null;
         };
