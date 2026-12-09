@@ -1,8 +1,13 @@
 # Suit AI
 
-A Stationeers mod (StationeersLaunchPad, BepInEx 5). Press F6 in game to open a panel that talks to Claude
-through the Claude Code CLI on your PC and the StationMCP mod's sidecar. It covers single player, listen hosts,
-joining players and Windows dedicated servers.
+A Stationeers mod (StationeersLaunchPad, BepInEx 5). Press F6 in game to open a panel that talks to an AI
+about your station, through the StationMCP mod's sidecar and an AI CLI on your PC:
+
+- **Claude Code** (`claude -p`, stream-json) for Claude models.
+- **Google Antigravity** (`agy acp`, Agent Client Protocol) for Gemini models and Claude through Antigravity.
+  Local player and MY PC players only.
+
+It covers single player, listen hosts, joining players and Windows dedicated servers.
 
 Install: subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3853152005).
 Full setup, including the LaunchPad repo install without the Workshop: [INSTALL.md](INSTALL.md).

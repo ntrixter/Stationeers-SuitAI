@@ -13,7 +13,7 @@ public sealed class SuitAiMod : ModBehaviour
 {
     public const string ModId = "com.local.suitai";
     public const string DisplayName = "Suit AI";
-    public const string Version = "0.5.2";
+    public const string Version = "0.6.0";
 
     public override void OnLoaded(ContentHandler contentHandler)
     {
@@ -111,7 +111,7 @@ public static class SuitAiConfig
             "Your device notes folder, shared with joining players' Suit AI (they can read it and save .md files there). Empty = not shared.");
 
         GuestClaude = File.Bind("Multiplayer", "GuestClaude", "Auto",
-            new ConfigDescription("When you join someone else's game: Mine = your own Claude Code on this PC (game tools reach the host's game through Suit AI). Host = the host's Claude (the host must allow you). Auto = Mine if Claude Code is installed here, else Host. The MY PC / HOST PC button in the panel sets this.",
+            new ConfigDescription("When you join someone else's game: Mine = your own Claude Code or Antigravity (agy) on this PC (game tools reach the host's game through Suit AI). Host = the host's Claude Code (the host must allow you). Auto = Mine if Claude Code or agy is installed here, else Host. The MY PC / HOST PC button in the panel sets this.",
                 new AcceptableValueList<string>("Auto", "Mine", "Host")));
 
         SuitEdit = File.Bind("Suits", "SuitEdit", true,
@@ -139,7 +139,7 @@ public static class SuitAiConfig
             var v = GuestClaude.Value ?? "Auto";
             if (string.Equals(v, "Host", StringComparison.OrdinalIgnoreCase)) return true;
             if (string.Equals(v, "Mine", StringComparison.OrdinalIgnoreCase)) return false;
-            _claudeFound ??= ResolveClaudePath() != null;
+            _claudeFound ??= ResolveClaudePath() != null || ResolveAgyPath() != null;
             return !_claudeFound.Value;
         }
         set => GuestClaude.Value = value ? "Host" : "Mine";

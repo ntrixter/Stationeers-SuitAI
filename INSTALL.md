@@ -2,10 +2,11 @@
 
 This sets up a PC for Suit AI: the host's PC, or a PC that joins a host's game. In the Suit AI panel (F6) the joining player picks:
 
-- **MY PC**: their own Claude Code on this PC, on their own Claude account and usage, with their own notes.
+- **MY PC**: their own Claude Code or Google Antigravity on this PC, on their own account and usage, with their own notes.
   Its game tools reach the host's game through Suit AI. No extra port and no permission from the host.
-- **HOST PC**: the host's Claude, on the host's account. The host must turn on host mode for this player.
-  This PC does not need Claude Code for HOST PC.
+- **HOST PC**: the host's Claude Code, on the host's account. The host must turn on host mode for this player.
+  This PC needs neither program for HOST PC. Antigravity is not offered through the host: it reads files
+  without asking, so a joining player's file limits can't be enforced.
 
 The host and every joining player need the same Suit AI version and the same StationMCP version.
 Subscribed on the Steam Workshop (step 5), Suit AI updates through Steam.
@@ -68,15 +69,34 @@ slp repomods add com.local.suitai
 LaunchPad 1.3.0 drops a repo mod from your pack after each update: press M on the loading screen,
 tick the new Suit AI and remove the old entry.
 
-## 6. Claude Code (only for MY PC)
+## 6. Claude Code or Google Antigravity
 
+The host needs at least one of them, and Claude Code for players using HOST PC.
+A joining PC needs one only for MY PC. Both can be installed; the model list (the model button in the panel)
+shows the models of each installed program, grouped as CLAUDE CODE and ANTIGRAVITY.
+
+**Claude Code** (Claude models):
 1. Install Claude Code: https://claude.com/claude-code
 2. Sign in once: open PowerShell, run `claude`, type `/login` and finish in the browser.
    Do this again if Suit AI ever shows "OAuth session expired".
 
+**Google Antigravity CLI** (Gemini models, and Claude models through Antigravity):
+1. Install the Antigravity CLI (`agy`): https://antigravity.google/docs/install
+2. Sign in once: open PowerShell, run `agy` and log in with Google.
+3. Suit AI looks for `%LOCALAPPDATA%\agy\bin\agy.exe`, then PATH. Elsewhere, set `AgyPath` in
+   `BepInEx\config\com.local.suitai.cfg`.
+
+Notes on Antigravity:
+- Suit AI runs it in its default mode, so every file change, command and game change still goes through
+  ASK/AUTO and Suit AI's checks. Answering Deny ends Antigravity's reply for that message.
+- Claude Code and Antigravity can't continue each other's conversations: picking a model of the other program
+  starts a new session.
+- In an Antigravity session the 5-HOUR and 7-DAY meters show Antigravity's quota for the model's group
+  (Gemini, or Claude and GPT) instead of your Claude account's limits.
+
 Nothing else to set up. Suit AI finds the StationMCP sidecar inside the StationMCP mod and unpacks it
 to `%LOCALAPPDATA%\SuitAI\StationMCP\<version>` the first time.
-If Claude Code is installed, Suit AI starts in MY PC mode; otherwise in HOST PC mode.
+If Claude Code or agy is installed, Suit AI starts in MY PC mode; otherwise in HOST PC mode.
 
 ## 7. Test
 

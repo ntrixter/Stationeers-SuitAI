@@ -3,30 +3,33 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.5.2</Version>
+  <Version>0.6.0</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
   <Description>
 [h1]Suit AI[/h1]
-An in-game panel (F6) for talking to Claude about your station. Claude reads and changes your logic networks, IC code and suits through the game, and every change waits for your Approve or Deny.
+An in-game panel (F6) for talking to an AI about your station. It reads and changes your logic networks, IC code and suits through the game, and every change waits for your Approve or Deny.
 
-[b]Requires:[/b] BepInEx 5, StationeersLaunchPad, the [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3783225282]StationMCP[/url] mod, and the Claude Code CLI installed on your PC and signed in with your own Claude account. Windows only.
+Runs on [b]Claude Code[/b] (Claude models) or [b]Google Antigravity[/b] (Gemini models, and Claude through Antigravity), using the CLI and account on your own PC.
+
+[b]Requires:[/b] BepInEx 5, StationeersLaunchPad, the [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3783225282]StationMCP[/url] mod, and the Claude Code CLI or the Google Antigravity CLI (agy) installed on your PC and signed in with your own account. Windows only.
 
 [h2]What it does[/h2]
 [list]
-[*]Chat with Claude in a panel styled like the Stationpedia. Choose the model and thinking effort.
+[*]Chat in a panel styled like the Stationpedia. Choose the model and thinking effort; the model list shows the programs installed on your PC.
 [*]Game tools through StationMCP: list devices on a data network, read and write logic values, read and write IC10 code and chip memory.
 [*]Chips outside IC Housings: Laptop, Advanced Tablet, AIMeE, Survival Belt and devices such as Filtration or Air Conditioners.
 [*]Suits: read the suits players are wearing, online or offline. Hardsuit and HARM suits can also be changed while SUIT EDIT is on.
-[*]Writes go through an Approve/Deny prompt, or AUTO if you trust it.
+[*]Writes go through an Approve/Deny prompt, or AUTO if you trust it. The same checks apply with Claude Code and Antigravity.
+[*]Usage meters: your 5-hour and weekly limits (Claude account, or Antigravity quota for Antigravity models) and how full the conversation's context is.
 [/list]
 
 [h2]Multiplayer[/h2]
 Host and players need the same Suit AI version. A joining player picks:
 [list]
-[*][b]MY PC[/b]: their own Claude on their own PC and account. Its game tools reach the host's game through Suit AI. No extra port.
-[*][b]HOST PC[/b]: the host's Claude, if the host turns on host mode for that player in PLAYERS.
+[*][b]MY PC[/b]: their own Claude Code or Antigravity on their own PC and account. Its game tools reach the host's game through Suit AI. No extra port.
+[*][b]HOST PC[/b]: the host's Claude Code, if the host turns on host mode for that player in PLAYERS. Antigravity is not offered through the host.
 [/list]
 Windows dedicated servers work too: host mode there comes from AllowedSteamIds in the server's config.
 
@@ -34,7 +37,7 @@ Windows dedicated servers work too: host mode there comes from AllowedSteamIds i
 [olist]
 [*]Install BepInEx 5 and StationeersLaunchPad.
 [*]Subscribe to StationMCP and Suit AI.
-[*]Install Claude Code and sign in once: run [i]claude[/i] in PowerShell and type [i]/login[/i].
+[*]Install Claude Code and sign in once: run [i]claude[/i] in PowerShell and type [i]/login[/i]. Or install the Google Antigravity CLI and sign in once: run [i]agy[/i] in PowerShell. You can install both.
 [*]Start the game and press F6.
 [/olist]
 Full guide and source (MIT): [url=https://github.com/ntrixter/Stationeers-SuitAI]github.com/ntrixter/Stationeers-SuitAI[/url]
@@ -43,24 +46,27 @@ Settings: BepInEx\config\com.local.suitai.cfg
   </Description>
 
   <InGameDescription><![CDATA[<size=30><color=#ffa500>Suit AI</color></size>
-<b>WARNING:</b> <color=#ff0000>This is a StationeersLaunchPad mod. It requires BepInEx, StationeersLaunchPad, the StationMCP mod and the Claude Code CLI.</color>
+<b>WARNING:</b> <color=#ff0000>This is a StationeersLaunchPad mod. It requires BepInEx, StationeersLaunchPad, the StationMCP mod and the Claude Code CLI or the Google Antigravity CLI (agy).</color>
 
 Press F6 to open the suit AI panel.
 
-Uses the Claude Code CLI installed on this computer, signed in with your own Claude account, plus the StationMCP sidecar (taken from the StationMCP mod) for access to your logic networks.
+Uses the Claude Code CLI or the Google Antigravity CLI installed on this computer, signed in with your own account, plus the StationMCP sidecar (taken from the StationMCP mod) for access to your logic networks. The model list shows the programs that are installed.
 
 Suits: Suit AI reads the suits players are wearing, online or offline. Basic suits are read only. Hardsuit and HARM suits can also be changed (settings, helmet, IC code) while SUIT EDIT is on, and another player's suit only while they have SUIT SHARE on.
 
-Multiplayer: a joining player picks MY PC (their own Claude, reaching the host's game through Suit AI) or HOST PC (the host's Claude, if the host turns on host mode for them in PLAYERS). Host and players need the same Suit AI version.
+Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity, reaching the host's game through Suit AI) or HOST PC (the host's Claude Code, if the host turns on host mode for them in PLAYERS). Host and players need the same Suit AI version.
 
 Settings: BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
-[h3]Version 0.5.2[/h3]
+[h3]Version 0.6.0[/h3]
 [list]
-[*]First Workshop release.
-[*]Device chip tools for chips outside IC Housings (Laptop, Advanced Tablet, AIMeE, Survival Belt, network and wireless devices).
-[*]Mod icon.
+[*]Google Antigravity models (Gemini 4, and Claude through Antigravity) for the local player and MY PC players. Needs the Antigravity CLI (agy), signed in.
+[*]The model list shows only the programs installed on your PC, grouped by Claude Code and Antigravity. Switching between them starts a new session.
+[*]5-hour and 7-day meters show the Antigravity quota in Antigravity sessions. New CONTEXT meter. The meters are larger, with the percentage inside.
+[*]Long model names fit the model button.
+[*]Suit AI knows how to read each ingot type stored in a printer or furnace with a short IC program.
+[*]A joining player's Auto mode picks MY PC when Claude Code or agy is installed.
 [/list]
   </ChangeLog>
 
