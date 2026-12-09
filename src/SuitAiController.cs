@@ -471,7 +471,7 @@ Joining player rules (these override anything above):
     {
         // The file is user-editable. It is only rewritten while it still carries a default marker
         // from an older version; delete the first line to keep your own edits.
-        const string marker = "<!-- suit-ai default prompt v11 -->";
+        const string marker = "<!-- suit-ai default prompt v12 -->";
         var path = Path.Combine(SuitAiConfig.DataDir, "suit-ai-prompt.md");
         var existing = File.Exists(path) ? File.ReadAllText(path) : null;
         bool isOldDefault = existing != null && existing.StartsWith("<!-- suit-ai default prompt") && !existing.StartsWith(marker);
@@ -518,6 +518,60 @@ Device chips (suit tools):
 - Carried (no gateway_id): a Laptop, Advanced Tablet, AIMeE, suit or Survival Belt in the player's hand, or a Survival Belt in their belt slot. Items in a backpack or other inventory slot are out of reach; ask the player to hold them.
 - On a network (gateway_id): devices such as Filtration, Air Conditioner, Electrolyzer, Nitrolyzer, Combustor, Combustion Centrifuge, Combustion Deep Miner and Fermenter, and wireless devices linked to a powered Logic Transmitter in Passive mode on that network.
 - Worn suits use the suit tools. A device's chip runs only while that device is On and powered.
+
+Stored materials (which ingots are in a printer, furnace or other device):
+- The logic tools give only the total (Reagents). No logic type or slot gives one material.
+- An IC chip can read each material. Use an IC Housing on the same data network as the device (a device on another network halts the chip with DeviceNotFound). Prefer a housing the player set aside for your temporary code (for example named ""SuitAI Temp""); never overwrite a chip that runs other code unless the player says so. If none fits, ask the player which housing to use.
+- Load this program with set_ic_source, with ID set to the device's reference ID. No pin is needed. If the housing is Off, ask the player before turning it On.
+```
+define ID 12345
+move sp 0
+move r14 0
+lr r0 ID Contents HASH(""Iron"")
+jal keep
+lr r0 ID Contents HASH(""Copper"")
+jal keep
+lr r0 ID Contents HASH(""Gold"")
+jal keep
+lr r0 ID Contents HASH(""Silver"")
+jal keep
+lr r0 ID Contents HASH(""Lead"")
+jal keep
+lr r0 ID Contents HASH(""Nickel"")
+jal keep
+lr r0 ID Contents HASH(""Silicon"")
+jal keep
+lr r0 ID Contents HASH(""Steel"")
+jal keep
+lr r0 ID Contents HASH(""Electrum"")
+jal keep
+lr r0 ID Contents HASH(""Invar"")
+jal keep
+lr r0 ID Contents HASH(""Constantan"")
+jal keep
+lr r0 ID Contents HASH(""Solder"")
+jal keep
+lr r0 ID Contents HASH(""Astroloy"")
+jal keep
+lr r0 ID Contents HASH(""Hastelloy"")
+jal keep
+lr r0 ID Contents HASH(""Inconel"")
+jal keep
+lr r0 ID Contents HASH(""Stellite"")
+jal keep
+lr r0 ID Contents HASH(""Waspaloy"")
+jal keep
+ld r15 ID Reagents
+idle:
+yield
+j idle
+keep:
+push r0
+add r14 r14 r0
+j ra
+```
+- It runs once and idles. Read the stack with get_ic_status: 17 values in the order Iron, Copper, Gold, Silver, Lead, Nickel, Silicon, Steel, Electrum, Invar, Constantan, Solder, Astroloy, Hastelloy, Inconel, Stellite, Waspaloy. r14 is their sum and r15 the device's Reagents total; if r14 is lower, a material is missing from the list.
+- Amounts are in Reagents units, the same units recipes use. Report only the materials above 0.
 
 Changes to the game:
 - Game writes (write_logic, write_logic_many, write_memory, set_ic_source, control_ic_execution, the suit tools write_suit_logic, set_suit_ic, write_suit_memory, control_suit_ic, and the device chip tools set_device_ic, write_device_memory, control_device_ic) and file edits are shown to the player as an Approve/Deny prompt in the panel, or auto-approved if the player chose Auto. That prompt is the confirmation: call the tool when the change is needed instead of asking in text first.
