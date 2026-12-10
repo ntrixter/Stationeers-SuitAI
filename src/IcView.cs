@@ -390,14 +390,15 @@ internal sealed class IcView
         if (t == null) return;
         var st = ReadState(t);
 
-        // Info: name, reference, status, line, size, last edit.
-        var lines = string.IsNullOrEmpty(t.Source) ? 0 : t.Source.Split('\n').Length;
+        // Info: name, reference, status, line, last edit, then lines and size against the chip's limits.
+        var (lines, bytes) = Measure(t.Source);
         string ago = t.EditedAt < 0 ? "" : $"  ·  edited {Ago(Time.unscaledTime - t.EditedAt)} ago";
         string lineText = st.Line >= 0 && st.Status != "OFF" ? $"  ·  line {st.Line}" : "";
         string err = st.Error != null ? $"  ·  <color={Theme.Hex(Theme.Danger)}>{Ui.Escape(st.Error)}{(st.ErrorLine >= 0 ? " at line " + st.ErrorLine : "")}</color>" : "";
         string copied = _copiedUntil > 0 ? $"  ·  <color={Theme.Hex(Theme.Accent)}>copied</color>" : "";
         var info = $"<color={Theme.Hex(Theme.Text)}>{Ui.Escape(t.Name)}</color>  ·  {t.HolderRef}\n" +
-                   $"<color={Theme.Hex(st.StatusColor)}>• {st.Status}</color>{lineText}  ·  {lines} lines{ago}{err}{copied}";
+                   $"<color={Theme.Hex(st.StatusColor)}>• {st.Status}</color>{lineText}{ago}{err}{copied}\n" +
+                   $"{Limit(lines, Assets.Scripts.UI.InputSourceCode.MAX_LINES)} lines  ·  {Limit(bytes, Assets.Scripts.UI.InputSourceCode.MAX_FILE_SIZE)} bytes";
         if (info != _infoText) { _infoText = info; _info.text = info; }
 
         int added = t.Marks?.Count(c => c == '+') ?? 0, changed = t.Marks?.Count(c => c == '~') ?? 0, removed = t.Removed?.Count ?? 0;
@@ -408,6 +409,30 @@ internal sealed class IcView
         if (key == _renderKey) return;
         _renderKey = key;
         Draw(t, st);
+    }
+
+    /// <summary>Lines and size as the game's IC editor counts them: up to the last non-empty line, each line
+    /// trimmed at the end, 2 bytes per line break.</summary>
+    private static (int lines, int bytes) Measure(string source)
+    {
+        if (string.IsNullOrEmpty(source)) return (0, 0);
+        var src = source.Replace("\r", "").Split('\n');
+        int last = -1;
+        for (int i = src.Length - 1; i >= 0; i--)
+            if (src[i].TrimEnd().Length > 0) { last = i; break; }
+        if (last < 0) return (0, 0);
+        int bytes = 0;
+        for (int i = 0; i <= last; i++) bytes += src[i].TrimEnd().Length;
+        return (last + 1, bytes + 2 * last);
+    }
+
+    /// <summary>"used / max", amber from 90 % of the limit, red over it.</summary>
+    private static string Limit(int used, int max)
+    {
+        var text = $"{used.ToString(CultureInfo.InvariantCulture)} / {max.ToString(CultureInfo.InvariantCulture)}";
+        if (used > max) return $"<color={Theme.Hex(Theme.Danger)}>{text}</color>";
+        if (used >= max * 0.9f) return $"<color={Theme.Hex(Theme.Warn)}>{text}</color>";
+        return text;
     }
 
     private static string Ago(float s) =>
@@ -436,7 +461,7 @@ internal sealed class IcView
         foreach (var r in rows)
         {
             string mark = r.kind == Kind.Added ? $"<color={acc}>+</color>" : r.kind == Kind.Changed ? $"<color={warn}>~</color>"
-                : r.kind == Kind.Removed ? $"<color={dang}>-</color>" : " ";
+                : r.kind == Kind.Removed ? $"<color={dang}>-</color>" : "<color=#00000000>+</color>"; // a space would be dropped by the right alignment
             string num = r.num >= 0 ? r.num.ToString(CultureInfo.InvariantCulture) : "";
             bool running = r.num >= 0 && r.num == st.Line && st.Status == "RUNNING";
             g.Append(running ? $"<color={acc}>>{num.PadLeft(3)}</color>" : $"<color={faint}>{num.PadLeft(4)}</color>").Append(mark).Append('\n');
@@ -468,11 +493,12 @@ internal sealed class IcView
             q.type = outline ? Image.Type.Sliced : Image.Type.Simple;
             q.fillCenter = !outline;
             q.color = outline ? Theme.Accent : fill.Value;
+            // Anchored to the top-left corner: the code is top-aligned, so a row's offset from the top stays put
+            // when the layout later changes the text's height (DIFF on or off, lines added).
             var rt = q.rectTransform;
-            rt.anchorMin = rt.anchorMax = _code.rectTransform.pivot;
+            rt.anchorMin = rt.anchorMax = new Vector2(0, 1);
             rt.pivot = Vector2.zero;
-            var left = -_code.rectTransform.rect.width * _code.rectTransform.pivot.x;
-            rt.anchoredPosition = new Vector2(left - 4, li.descender);
+            rt.anchoredPosition = new Vector2(-4, li.descender - _code.rectTransform.rect.yMax);
             rt.sizeDelta = new Vector2(width + 8, li.ascender - li.descender);
             if (outline && fill != null)
             {

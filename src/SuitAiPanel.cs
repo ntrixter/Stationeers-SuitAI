@@ -152,7 +152,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         if (!_built && InGame()) TryBuild();
 
         bool pressed;
-        try { pressed = SuitAiConfig.Hotkey.Value.IsDown(); }
+        try { pressed = HotkeyDown(SuitAiConfig.Hotkey.Value); }
         catch { pressed = false; }
         if (pressed)
         {
@@ -237,6 +237,18 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     {
         try { return KeyManager.InputState.ToString(); }
         catch (Exception e) { return "error: " + e.Message; }
+    }
+
+    // KeyboardShortcut.IsDown also fails while any other key reads as held. Unity can keep a key held after
+    // Alt+Tab or a screenshot shortcut, which blocked F6 until that key was pressed again, and it blocked F6
+    // while walking. Only the shortcut's own keys count here.
+    private static bool HotkeyDown(BepInEx.Configuration.KeyboardShortcut k)
+    {
+        var input = BepInEx.UnityInput.Current;
+        if (k.MainKey == KeyCode.None || !input.GetKeyDown(k.MainKey)) return false;
+        foreach (var m in k.Modifiers)
+            if (!input.GetKey(m)) return false;
+        return true;
     }
 
     private bool CanOpen()

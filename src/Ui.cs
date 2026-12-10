@@ -151,12 +151,34 @@ internal static class Ui
             Button.interactable = on;
             ApplyTone(this, Tone);
         }
+        internal float FitPad, FitMin;
+
         /// <summary>Width that fits the label, for chips in a row.</summary>
         public void FitWidth(float pad, float min = 0f)
         {
+            FitPad = pad; FitMin = min;
+            // A label built under a hidden panel has not woken up and measures 0 wide; fit it when first shown.
+            if (!Label.gameObject.activeInHierarchy)
+            {
+                var defer = Button.GetComponent<FitWhenShown>() ?? Button.gameObject.AddComponent<FitWhenShown>();
+                defer.Btn = this;
+                Layout.preferredWidth = Layout.minWidth = Mathf.Max(min, pad * 2f);
+                return;
+            }
             Label.ForceMeshUpdate();
             Layout.preferredWidth = Mathf.Max(min, Label.preferredWidth + pad * 2f);
             Layout.minWidth = Layout.preferredWidth;
+        }
+    }
+
+    internal sealed class FitWhenShown : MonoBehaviour
+    {
+        public Btn Btn;
+
+        private void Start()
+        {
+            if (Btn != null && Btn.Label) Btn.FitWidth(Btn.FitPad, Btn.FitMin);
+            Destroy(this);
         }
     }
 
@@ -281,8 +303,51 @@ internal static class Ui
         return scroll;
     }
 
+    /// <summary>Shown as text, not tags, with characters the game font lacks swapped for plain ones.</summary>
     public static string Escape(string s) =>
-        string.IsNullOrEmpty(s) ? "" : s.Replace("<", "<noparse><</noparse>");
+        string.IsNullOrEmpty(s) ? "" : FontSafe(s).Replace("<", "<noparse><</noparse>");
+
+    // Typographic characters AI replies use, with ASCII stand-ins for when the game font has no glyph.
+    private static readonly System.Collections.Generic.Dictionary<char, string> StandIns =
+        new System.Collections.Generic.Dictionary<char, string>
+        {
+            { '−', "-" }, { '‐', "-" }, { '‑', "-" }, { '‒', "-" }, { '–', "-" }, { '—', "-" },
+            { '‘', "'" }, { '’', "'" }, { '“', "\"" }, { '”', "\"" }, { '…', "..." },
+            { ' ', " " }, { ' ', " " }, { ' ', " " }, { '≈', "~" }, { '≤', "<=" }, { '≥', ">=" },
+            { '→', "->" }, { '←', "<-" },
+        };
+
+    private static TMP_FontAsset _safeFont;
+    private static readonly System.Collections.Generic.Dictionary<char, bool> Missing =
+        new System.Collections.Generic.Dictionary<char, bool>();
+
+    /// <summary>Replaces characters the game font cannot draw (they show as boxes) with ASCII stand-ins.</summary>
+    public static string FontSafe(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return s ?? "";
+        var font = GameStyle.Font;
+        if (!font) return s;
+        if (font != _safeFont) { _safeFont = font; Missing.Clear(); }
+        System.Text.StringBuilder sb = null;
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            string sub = null;
+            if (c >= ' ' && StandIns.TryGetValue(c, out var stand))
+            {
+                if (!Missing.TryGetValue(c, out var missing))
+                {
+                    try { missing = !font.HasCharacter(c, true); } catch { missing = false; }
+                    Missing[c] = missing;
+                }
+                if (missing) sub = stand;
+            }
+            if (sub == null) { sb?.Append(c); continue; }
+            if (sb == null) sb = new System.Text.StringBuilder(s, 0, i, s.Length + 8);
+            sb.Append(sub);
+        }
+        return sb?.ToString() ?? s;
+    }
 }
 
 /// <summary>Moves a target RectTransform while dragging this element.</summary>

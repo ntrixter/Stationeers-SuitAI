@@ -84,7 +84,8 @@ internal static class ChatMarkdown
     public static string Render(string text, int maxChars)
     {
         if (string.IsNullOrEmpty(text)) return "";
-        var lines = text.Replace("\r", "").Split('\n');
+        // Swap missing glyphs first so table widths are measured on the text that is shown.
+        var lines = Ui.FontSafe(text).Replace("\r", "").Split('\n');
         var sb = new StringBuilder();
         string code = Theme.Hex(UnityEngine.Color.Lerp(Theme.Text, Theme.Accent, 0.55f));
         string head = Theme.Hex(Theme.Accent);
