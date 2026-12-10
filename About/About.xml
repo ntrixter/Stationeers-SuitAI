@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.7.0</Version>
+  <Version>0.7.1</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
@@ -62,14 +62,13 @@ Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity,
 Settings: BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
-[h3]Version 0.7.0[/h3]
+[h3]Version 0.7.1[/h3]
 [list]
-[*]New look: a suit HUD panel instead of the Stationpedia style. Six colour palettes plus a Custom one, chosen in settings.
-[*]Settings button in the header: tool steps, alert sound and volume, notices, SUIT EDIT and SUIT SHARE, colours and panel size.
-[*]Separate model and effort buttons. Usage meters sit under the input.
-[*]Replies show tables and coloured text. Select text with the mouse and copy with Ctrl+C, or copy a whole reply with its copy button. Tool calls fold into one steps line.
-[*]IC view (IC button): tabs for the ICs read, changed or mentioned in the session, with live code, state, running line, errors and a diff. Drag the line between the chat and the IC view to resize it. Joining players can use it too.
-[*]Notices at the top of the screen and a sound when a reply, approval or access request arrives while the panel is closed.
+[*]The ACCEPT, ALWAYS and DENY buttons for a joining player no longer overlap.
+[*]F6 opens the panel even when the game still thinks another key is held, for example after Alt+Tab or a screenshot shortcut, or while walking.
+[*]Characters the game font cannot show, such as the minus sign, dashes and curly quotes, are shown as plain ones instead of boxes.
+[*]IC view: line numbers stay in one column in the diff, and the highlight bands stay on their lines.
+[*]IC view shows lines and size against the chip limits (128 lines, 4096 bytes), as the game counts them.
 [/list]
   </ChangeLog>
 
