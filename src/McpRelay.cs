@@ -35,6 +35,17 @@ internal static class McpRelayProtocol
         try { id = JObject.Parse(requestLine ?? "{}").Value<string>("id"); } catch { }
         return JsonConvert.SerializeObject(new { id, ok = false, error = new { code, message } });
     }
+
+    /// <summary>One request on a StationMCP pipe of this PC. StationMCP answers within its own 30 s game timeout.</summary>
+    public static string CallPipe(string pipeName, string line)
+    {
+        using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut);
+        pipe.Connect(5000);
+        using var reader = new StreamReader(pipe, new UTF8Encoding(false), true, 4096, leaveOpen: true);
+        using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
+        writer.WriteLine(line);
+        return reader.ReadLine();
+    }
 }
 
 /// <summary>Guest side: serves \\.\pipe\StationMCP on this PC and forwards each request to the host.</summary>
@@ -193,6 +204,7 @@ internal static class McpHostRelay
         public Sender From;
         public int Id;
         public string Line;
+        public bool ListGateways;
         public string Response;
     }
 
@@ -216,9 +228,15 @@ internal static class McpHostRelay
             return;
         }
 
+        // Gateway reach is checked here, on the host, with the player's character on the host.
+        string blocked;
+        try { blocked = GatewayReach.CheckRequest(SuitCaller.Remote(from.Key), line); }
+        catch (Exception e) { blocked = McpRelayProtocol.Error(line, "gateway_check_failed", "The host could not check the gateway's distance: " + e.Message); }
+        if (blocked != null) { Reply(from, id, blocked); return; }
+
         InFlight[from] = n + 1;
         EnsureWorker();
-        Queue.Add(new Job { From = from, Id = id, Line = line });
+        Queue.Add(new Job { From = from, Id = id, Line = line, ListGateways = GatewayReach.IsListGateways(line) });
     }
 
     /// <summary>Main thread. Sends finished answers back.</summary>
@@ -228,6 +246,7 @@ internal static class McpHostRelay
         {
             if (InFlight.TryGetValue(j.From, out var n)) { if (n <= 1) InFlight.Remove(j.From); else InFlight[j.From] = n - 1; }
             var r = j.Response ?? McpRelayProtocol.Error(j.Line, "relay_error", "No answer from StationMCP on the host.");
+            if (j.ListGateways) r = GatewayReach.Annotate(SuitCaller.Remote(j.From.Key), r);
             if (r.Length > McpRelayProtocol.MaxResponseChars)
                 r = McpRelayProtocol.Error(j.Line, "relay_error", "The answer is too large for the Suit AI relay. Ask for less at once (e.g. filter a snapshot).");
             Reply(j.From, j.Id, r);
@@ -253,21 +272,10 @@ internal static class McpHostRelay
     {
         foreach (var j in Queue.GetConsumingEnumerable())
         {
-            try { j.Response = Call(j.Line); }
+            try { j.Response = McpRelayProtocol.CallPipe(McpRelayProtocol.PipeName, j.Line); }
             catch (TimeoutException) { j.Response = McpRelayProtocol.Error(j.Line, "relay_unavailable", "StationMCP is not answering on the host (is the StationMCP mod installed and in game?)."); }
             catch (Exception e) { j.Response = McpRelayProtocol.Error(j.Line, "relay_error", "Host relay failed: " + e.Message); }
             Done.Enqueue(j);
         }
-    }
-
-    // StationMCP answers every request within its own 30 s game timeout, so the read returns.
-    private static string Call(string line)
-    {
-        using var pipe = new NamedPipeClientStream(".", McpRelayProtocol.PipeName, PipeDirection.InOut);
-        pipe.Connect(5000);
-        using var reader = new StreamReader(pipe, new UTF8Encoding(false), true, 4096, leaveOpen: true);
-        using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
-        writer.WriteLine(line);
-        return reader.ReadLine();
     }
 }

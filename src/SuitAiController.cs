@@ -39,6 +39,7 @@ public sealed partial class SuitAiController : ISuitAi
     private ClaudeProcess _process;
     private string _processSessionId;
     private string _processEffort;
+    private string _processNotes;
     private ChatEntry _streaming;
     private readonly HashSet<string> _streamedMessageIds = new HashSet<string>();
     private string _currentMessageId;
@@ -49,6 +50,7 @@ public sealed partial class SuitAiController : ISuitAi
     private readonly bool _local;
     private readonly string _dataDir;
     private readonly long _connection; // remote players: their connection on this host (whose suit is "me")
+    private GatewayPipe _gatewayPipe;   // this player's own StationMCP pipe, where gateway reach is checked
     private string _suitToken;
     private bool _auto;
 
@@ -81,6 +83,12 @@ public sealed partial class SuitAiController : ISuitAi
         get => _local ? SuitAiConfig.AutoApprove : _auto;
         set { if (_local) SuitAiConfig.AutoApprove = value; else _auto = value; }
     }
+
+    /// <summary>Remote players: their Use host's notes setting, sent from their panel.</summary>
+    public bool UseHostNotes { get; set; }
+
+    /// <summary>The shared notes folder this player's Claude may use: remote players with Use host's notes on, while the host shares them.</summary>
+    private string Notes => !_local && UseHostNotes ? RemoteSandbox.SharedNotes : null;
 
     public SuitAiController() : this(SuitAiConfig.DataDir, true) { }
 
@@ -250,7 +258,9 @@ public sealed partial class SuitAiController : ISuitAi
 
     private bool EnsureProcess()
     {
-        if (_process != null && _process.Alive && _processSessionId == Active.Id && _process.Model == Active.Model && _processEffort == Active.Effort)
+        var notes = Notes; // the folder and the prompt are fixed at start, so a change restarts Claude
+        if (_process != null && _process.Alive && _processSessionId == Active.Id && _process.Model == Active.Model && _processEffort == Active.Effort
+            && _processNotes == notes)
             return true;
         StopProcess();
 
@@ -269,7 +279,7 @@ public sealed partial class SuitAiController : ISuitAi
             StationpediaDump.Write(force: false);
             mcpConfig = WriteMcpConfig();
             settings = _local ? WriteSettings() : WriteRemoteSettings();
-            prompt = _local ? EnsurePromptFile() : WriteRemotePrompt(cwd);
+            prompt = _local ? EnsurePromptFile() : WriteRemotePrompt(cwd, notes);
             if (!_local) CopyOldTranscript(cwd);
         }
         catch (Exception e)
@@ -297,8 +307,7 @@ public sealed partial class SuitAiController : ISuitAi
         if (!_local)
         {
             args.Add("--restricted");
-            var shared = RemoteSandbox.SharedNotes;
-            if (shared != null) { args.Add("--add-dir"); args.Add(shared); }
+            if (notes != null) { args.Add("--add-dir"); args.Add(notes); }
         }
         if (!string.IsNullOrEmpty(Active.Effort)) { args.Add("--effort"); args.Add(Active.Effort); }
         if (mcpConfig != null)
@@ -316,6 +325,7 @@ public sealed partial class SuitAiController : ISuitAi
             _process.Start(exe, cwd, args, Active.Model);
             _processSessionId = Active.Id;
             _processEffort = Active.Effort;
+            _processNotes = notes;
             return true;
         }
         catch (Exception e)
@@ -343,6 +353,8 @@ public sealed partial class SuitAiController : ISuitAi
         StopProcess();
         SuitMcp.Forget(_suitToken);
         _suitToken = null;
+        _gatewayPipe?.Dispose();
+        _gatewayPipe = null;
     }
 
     private string WriteMcpConfig()
@@ -384,12 +396,43 @@ public sealed partial class SuitAiController : ISuitAi
         }
 
         var servers = new JObject();
-        if (server != null) servers["stationeers"] = server;
         var caller = _local ? SuitCaller.Me : SuitCaller.Remote(_connection);
+        if (server != null) servers["stationeers"] = ThroughGatewayPipe(server, caller);
         var suit = SuitMcp.ConfigFor(caller, ref _suitToken);
         if (suit != null) servers[SuitMcp.ServerName] = suit;
         else Add(EntryKind.Error, "Suit tools could not start. Continuing without them.");
         return servers;
+    }
+
+    /// <summary>
+    /// The sidecar talks to this player's own pipe (--pipe), where <see cref="GatewayReach"/> checks each request
+    /// for this player before it goes on to StationMCP. A sidecar set up for a remote game (--host) is left as it is.
+    /// </summary>
+    private JObject ThroughGatewayPipe(JObject server, SuitCaller caller)
+    {
+        server = (JObject)server.DeepClone();
+        var args = (server["args"] as JArray)?.Select(a => (string)a).ToList() ?? new List<string>();
+        bool tcp = args.Any(a => string.Equals(a, "--host", StringComparison.OrdinalIgnoreCase))
+            || server["env"]?["STATIONMCP_HOST"] != null
+            || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("STATIONMCP_HOST"));
+        if (tcp)
+        {
+            Log.Warn("The stationeers MCP server is set up for a remote game (--host); gateway reach is not checked for it.");
+            return server;
+        }
+        string upstream = McpRelayProtocol.PipeName;
+        int i = args.FindIndex(a => string.Equals(a, "--pipe", StringComparison.OrdinalIgnoreCase));
+        if (i >= 0)
+        {
+            if (i + 1 < args.Count) upstream = args[i + 1];
+            args.RemoveRange(i, Math.Min(2, args.Count - i));
+        }
+        if (_gatewayPipe != null && _gatewayPipe.Upstream != upstream) { _gatewayPipe.Dispose(); _gatewayPipe = null; }
+        _gatewayPipe ??= new GatewayPipe(caller, upstream);
+        args.Add("--pipe");
+        args.Add(_gatewayPipe.Name);
+        server["args"] = new JArray(args.Cast<object>().ToArray());
+        return server;
     }
 
     private static string WriteSettings()
@@ -397,12 +440,13 @@ public sealed partial class SuitAiController : ISuitAi
         // "ask" beats any "allow" in the user's own settings, so writes always reach the panel.
         // Every Bash call is asked too; GitGuard then decides (git only).
         // Edit and Write are asked so the panel can block the read-only Stationpedia folder.
+        // Read, Glob and Grep are asked so ReadGuard can keep them to the read folders.
         var settings = new JObject
         {
             ["permissions"] = new JObject
             {
-                ["allow"] = new JArray("mcp__stationeers", "mcp__" + SuitMcp.ServerName, "Read", "Glob", "Grep", "WebSearch", "WebFetch"),
-                ["ask"] = new JArray(WriteTools.Concat(new[] { "Bash", "Edit", "Write" }).Cast<object>().ToArray()),
+                ["allow"] = new JArray("mcp__stationeers", "mcp__" + SuitMcp.ServerName, "WebSearch", "WebFetch"),
+                ["ask"] = new JArray(WriteTools.Concat(new[] { "Bash", "Edit", "Write", "Read", "Glob", "Grep" }).Cast<object>().ToArray()),
             }
         };
         var path = Path.Combine(SuitAiConfig.DataDir, "settings.json");
@@ -428,12 +472,11 @@ public sealed partial class SuitAiController : ISuitAi
     }
 
     // The host's prompt plus rules for a joining player. Written on each start; Claude cannot read this folder.
-    private string WriteRemotePrompt(string workspace)
+    private string WriteRemotePrompt(string workspace, string shared)
     {
         var host = EnsurePromptFile();
         var text = File.ReadAllText(host);
         var types = string.Join(", ", RemoteSandbox.FileTypes().OrderBy(t => t));
-        var shared = RemoteSandbox.SharedNotes;
         var notes = shared == null
             ? $" Keep device notes in {Path.Combine(workspace, "device-notes")}."
             : $" The host's device notes in {shared} are shared: read them before searching elsewhere, and save what you learn about a device there as .md, following its README.md.";
@@ -471,7 +514,7 @@ Joining player rules (these override anything above):
     {
         // The file is user-editable. It is only rewritten while it still carries a default marker
         // from an older version; delete the first line to keep your own edits.
-        const string marker = "<!-- suit-ai default prompt v14 -->";
+        const string marker = "<!-- suit-ai default prompt v15 -->";
         var path = Path.Combine(SuitAiConfig.DataDir, "suit-ai-prompt.md");
         var existing = File.Exists(path) ? File.ReadAllText(path) : null;
         bool isOldDefault = existing != null && existing.StartsWith("<!-- suit-ai default prompt") && !existing.StartsWith(marker);
@@ -507,6 +550,14 @@ Web:
 - When the game tools, the Stationpedia and local notes do not answer a question about Stationeers (recipes, mechanics, IC10 instructions, device behaviour), use WebSearch, then WebFetch to read the best result, such as the Stationeers wiki, Steam guides or Reddit.
 - Game versions change things. Prefer recent sources, and trust live game values over web pages.
 - Keep the answer short. Name the source site in a few words only if it matters.
+
+Gateways:
+- The game can limit how far the player may be from a gateway. list_gateways then shows in_reach and distance_m for each gateway, and max_distance_m. Use gateways that are in reach.
+- A call on an out-of-reach gateway is refused. Tell the player in one sentence to move closer, or to link their worn suit, a tablet or laptop in hand, or their belt to a powered Logic Transmitter in Passive mode on that gateway's network.
+
+Files:
+- Read, Glob, Grep and git reads run without asking in the working directory, the Stationpedia, the device notes and the folders the player added. Anywhere else the player gets an Approve/Deny prompt first, so read outside those only when the task needs it.
+- Keys, logins, browser data and Steam login files are blocked. Do not try to read them.
 
 Suits (suit tools):
 - list_suits and read_suit show the suits player characters are wearing, including players who are offline: inside atmosphere, battery charge, tanks, filters, settings, the helmet, and the wearer's vitals. ""me"" is the player you talk to.
@@ -584,7 +635,7 @@ Git:
 - The Bash tool runs git only. Allowed: status, diff, log, show, rev-parse, ls-files, blame, add, commit, push. Anything else (pull, reset, checkout, other programs) is blocked.
 - Never use Bash to search, list or read files. No grep, ls, cat, head, tail, find or sed. Use the Grep tool to search file contents, Glob to list files and Read to read them.
 - Never pipe (|) or chain with ;. Instead of `git log | head`, use git's own limits such as `git log --oneline -n 10` or `git show --stat HEAD`.
-- One git command per call, or segments joined with && (cd <path> is allowed). No ; | > < $ or backticks. add, commit and push must name the repository with a full path: `git -C <full path> ...` or `cd <full path> && git ...`.
+- One git command per call, or segments joined with && (cd <path> is allowed). No ; | > < $ or backticks. Put words holding { } * ? [ ] ( ) or # in single quotes, e.g. git show 'HEAD@{1}'. No ~ for the home folder: use a full path. add, commit and push must name the repository with a full path: `git -C <full path> ...` or `cd <full path> && git ...`.
 - After you change files that are inside a git repository, commit them: `git add <the files you changed>` then `git commit -m ""<short summary>""`. Stage only files you changed. add and commit go through the same Approve/Deny prompt.
 - After committing, push with plain `git push` (or `git push origin <branch>`). No force or other options. Push goes through the same Approve/Deny prompt.
 - The Suit AI mod's own source (the repository with SuitAI.csproj) is off limits unless the player directly asks you to change it. Do not edit, commit or push it on your own initiative, even to fix a problem you notice. Changes there always need the player's manual approval.
@@ -737,10 +788,18 @@ Git:
     {
         var detail = Trim(Describe(tool, input), 1200);
 
+        // Keys, logins and browser data: refused for every player, even with approval.
+        var secret = ReadGuard.CheckSecret(tool, input, WorkDir);
+        if (secret != null)
+        {
+            Block(requestId, tool, input, secret);
+            return;
+        }
+
         // Joining players: checked before anything else, including Auto approval.
         if (!_local)
         {
-            var blocked = RemoteSandbox.Check(tool, input, WorkDir);
+            var blocked = RemoteSandbox.Check(tool, input, WorkDir, Notes);
             if (blocked != null)
             {
                 RespondPermission(requestId, input, false, "Blocked by Suit AI: " + blocked);
@@ -754,21 +813,50 @@ Git:
             }
         }
 
+        // The local player's own Claude reads its read folders without asking; anywhere else asks by hand.
+        if (_local && (tool == "Read" || tool == "Glob" || tool == "Grep"))
+        {
+            var rv = ReadGuard.CheckTool(tool, input, WorkDir, out var why, out var folder);
+            if (rv == ReadGuard.Verdict.Deny) Block(requestId, tool, input, why);
+            else if (rv == ReadGuard.Verdict.Allow) RespondPermission(requestId, input, true);
+            else AskByHand(requestId, tool, input, detail, "outside your read folders", why, folder);
+            return;
+        }
+
         bool modRepo = false;
         if (tool == "Bash")
         {
-            var verdict = GitGuard.Check((string)input["command"], out var reason, out var writeDirs);
+            var verdict = GitGuard.Check((string)input["command"], out var reason, out var writeDirs, out var safe, out var reads);
             if (verdict == GitGuard.Verdict.Deny)
             {
                 RespondPermission(requestId, input, false, "Blocked by Suit AI: " + reason);
                 Add(EntryKind.Error, $"Blocked: {Trim((string)input["command"], 140)}\n{reason}");
                 return;
             }
-            if (verdict == GitGuard.Verdict.Read)
+            var rv = ReadGuard.CheckGit(reads, WorkDir, out var readWhy, out var readFolder);
+            if (rv == ReadGuard.Verdict.Deny)
             {
-                RespondPermission(requestId, input, true);
+                Block(requestId, tool, input, readWhy);
                 return;
             }
+            if (_agy == null)
+            {
+                // Claude Code runs the rebuilt command: the checked words only, with the safe flags on reads.
+                input = (JObject)input.DeepClone();
+                input["command"] = safe;
+                if (verdict == GitGuard.Verdict.Read && rv == ReadGuard.Verdict.Allow)
+                {
+                    RespondPermission(requestId, input, true);
+                    return;
+                }
+            }
+            if (rv == ReadGuard.Verdict.Ask)
+            {
+                AskByHand(requestId, tool, input, detail, "reads outside your read folders", readWhy, readFolder);
+                return;
+            }
+            // Antigravity runs its own copy of the command, so the safe flags cannot be added to its reads:
+            // they go through Ask/Auto like writes.
             modRepo = writeDirs.Any(GitGuard.IsInModRepo);
         }
         else if (tool == "Edit" || tool == "Write")
@@ -810,6 +898,24 @@ Git:
 
         var entry = Add(EntryKind.Approval, $"{ToolLabel(tool)} — awaiting approval\n{detail}");
         entry.Approval = new PendingApproval { RequestId = requestId, ToolName = tool, Input = input, Detail = detail };
+        Status = "Awaiting approval";
+        Changed();
+    }
+
+    private void Block(string requestId, string tool, JObject input, string why)
+    {
+        RespondPermission(requestId, input, false, "Blocked by Suit AI: " + why);
+        var what = tool == "Bash" ? (string)input["command"] : $"{ToolLabel(tool)} {Compact(input)}";
+        Add(EntryKind.Error, $"Blocked: {Trim(what, 140)}\n{why}");
+    }
+
+    // A read outside the read folders: Approve/Deny by hand, even with Auto on.
+    // folder: what APPROVE + ADD FOLDER adds to ReadFolders, or null.
+    private void AskByHand(string requestId, string tool, JObject input, string detail, string label, string why, string folder)
+    {
+        var add = folder != null ? $"\nAPPROVE + ADD FOLDER also lets your Claude read {folder} without asking from now on." : "";
+        var entry = Add(EntryKind.Approval, $"{ToolLabel(tool)} — {label}, approve by hand\n{why}{add}\n{detail}");
+        entry.Approval = new PendingApproval { RequestId = requestId, ToolName = tool, Input = input, Detail = detail, ReadOutside = true, Folder = folder };
         Status = "Awaiting approval";
         Changed();
     }

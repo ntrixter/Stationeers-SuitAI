@@ -148,6 +148,7 @@ internal static class DeviceIcApi
             if (!HasValue(args["gateway_id"]))
                 throw new ToolError($"Device {id} is not in your hands or belt slot. For a device on a network, give gateway_id.");
             var gw = RequireGateway(args["gateway_id"]);
+            GatewayReach.Require(c, gw);
             t = OnNetwork(gw).FirstOrDefault(x => x.Thing.ReferenceId == id);
             if (t == null)
             {
@@ -218,6 +219,7 @@ internal static class DeviceIcApi
         if (HasValue(args["gateway_id"]))
         {
             var gw = RequireGateway(args["gateway_id"]);
+            GatewayReach.Require(c, gw);
             var net = new JArray();
             foreach (var t in OnNetwork(gw).OrderBy(x => x.Thing.ReferenceId))
             {

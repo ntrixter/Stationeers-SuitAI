@@ -28,6 +28,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private SuitAiController _local;
     private RemoteSuitAi _remote;
     private bool _open, _built, _wasBusy, _sendRequested, _forceScroll, _dirty, _listDirty, _settingsOpen, _icOpen, _settingsDirty;
+    private string _folderError; // why the last Read folders ADD failed
     private float _anim;
     private int _lastApprovals;
     private readonly HashSet<ulong> _accessToasted = new HashSet<ulong>();
@@ -146,6 +147,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Guard("remote", () => _remote?.Update());
         Guard("update", () => _local.Update());
         Guard("suit tools", SuitMcp.Pump);
+        Guard("gateway pipes", GatewayPipe.Pump);
 
         if (_built && !_canvasGo) { _built = false; _open = false; _views.Clear(); _viewSession = null; _accessVersion = -1; }
         if (_built && Theme.Refresh()) Guard("palette", Rebuild);
@@ -1021,6 +1023,34 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Toggle("Suit share", SuitAiConfig.SuitShare.Value, v => SuitAiConfig.SuitShare.Value = v,
             "Other players' Suit AI may change your suit.");
 
+        Section("MULTIPLAYER");
+        bool hasNotesDir = !string.IsNullOrWhiteSpace(SuitAiConfig.SharedNotesDir.Value) && System.IO.Directory.Exists(SuitAiConfig.SharedNotesDir.Value.Trim());
+        Toggle("Share notes", SuitAiConfig.ShareNotes.Value, v => SuitAiConfig.ShareNotes.Value = v,
+            hasNotesDir
+                ? "Your device notes, for joining players who use your Claude. Your Claude reads what they write."
+                : "Set SharedNotesDir in the mod config first.");
+        var hostShares = _remote?.HostSharesNotes;
+        Toggle("Use host's notes", SuitAiConfig.UseHostNotes.Value, v => SuitAiConfig.UseHostNotes.Value = v,
+            "When you join with HOST PC" + (hostShares == false ? ". This host does not share notes." : ", if the host shares them."));
+
+        Section("READ FOLDERS");
+        Note(ReadGuard.Limit
+            ? "Your Claude reads its work folder, the Stationpedia, your device notes and these folders without asking. Anywhere else needs APPROVE, even with Auto. Keys, logins and browser data are always refused."
+            : "Off in the mod settings (LimitReads, main menu): your Claude reads any file without asking. Keys, logins and browser data are still refused.");
+        foreach (var dir in ReadGuard.ExtraFolders())
+        {
+            var folder = dir;
+            var row = Row(Ui.Escape(folder), null);
+            var rm = Chip(row, "REMOVE", () => { ReadGuard.RemoveFolder(folder); _settingsDirty = true; }, Ui.Tone.Normal, "Remove");
+            rm.FitWidth(10 * k, 58 * k);
+        }
+        AddFolderRow();
+        if (_folderError != null)
+        {
+            var err = Ui.Text(_settingsContent, _folderError, GameStyle.SmallSize * 0.8f, Theme.Danger, TextAlignmentOptions.TopLeft, true, "FolderError");
+            Ui.Layout(err, minH: GameStyle.SmallSize * 1.6f);
+        }
+
         Section("PANEL");
         var pid = SuitAiConfig.Palette.Value;
         Cycle("Colours", $"{pid} {Theme.NameOf(pid)}", () =>
@@ -1091,6 +1121,23 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
                 Ui.Box(s, c, Theme.Line);
                 Ui.Layout(s, minW: 18 * k, prefW: 18 * k, minH: 12 * k, prefH: 12 * k);
             }
+        }
+
+        void AddFolderRow()
+        {
+            var row = Ui.Rect("AddFolder", _settingsContent);
+            Ui.Row(row, 8 * k, new RectOffset(0, 0, (int)(3 * k), (int)(3 * k)), TextAnchor.MiddleLeft, false);
+            Ui.Layout(row, minH: ChipH + 6 * k, prefH: ChipH + 6 * k);
+            var field = MakeInputField(row, false, "Add a folder, e.g. D:\\Notes");
+            Ui.Layout(field, flexW: 1, prefH: ChipH);
+            void Submit(string text)
+            {
+                _folderError = ReadGuard.AddFolder(text);
+                _settingsDirty = true;
+            }
+            field.onSubmit.AddListener(Submit);
+            var add = Chip(row, "ADD", () => Submit(field.text), Ui.Tone.Normal, "Add");
+            add.FitWidth(10 * k, 58 * k);
         }
 
         void Note(string text)
@@ -1293,8 +1340,23 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
                 a.FitWidth(14 * k);
                 var d = Chip(buttons, "DENY", () => _ai.Resolve(entry, false), Ui.Tone.Danger, "Deny");
                 d.FitWidth(14 * k);
-                var auto = Chip(buttons, "APPROVE + SET AUTO", () => { _ai.AutoApprove = true; _ai.Resolve(entry, true); }, Ui.Tone.Normal, "Auto");
-                auto.FitWidth(14 * k);
+                var ap = e.Approval;
+                if (ap?.Folder != null)
+                {
+                    var add = Chip(buttons, "APPROVE + ADD FOLDER", () =>
+                    {
+                        var err = ReadGuard.AddFolder(ap.Folder);
+                        if (err != null) Log.Warn("Read folders: " + err);
+                        _settingsDirty = true;
+                        _ai.Resolve(entry, true);
+                    }, Ui.Tone.Normal, "AddFolder");
+                    add.FitWidth(14 * k);
+                }
+                else if (ap == null || !ap.ReadOutside)
+                {
+                    var auto = Chip(buttons, "APPROVE + SET AUTO", () => { _ai.AutoApprove = true; _ai.Resolve(entry, true); }, Ui.Tone.Normal, "Auto");
+                    auto.FitWidth(14 * k);
+                }
                 var flex = Ui.Rect("Flex", buttons);
                 Ui.Layout(flex, flexW: 1);
                 v.Buttons = buttons.gameObject;

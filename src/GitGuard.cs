@@ -6,12 +6,25 @@ using System.Text;
 namespace SuitAI;
 
 /// <summary>
-/// Decides what the Bash tool may run. Only git is allowed: read commands run without a prompt,
+/// Decides what the Bash tool may run. Only git is allowed: read commands run without a prompt
+/// (for the local player only inside the read folders, see <see cref="ReadGuard"/>),
 /// add/commit/push go through Approve/Deny (or Auto), everything else is refused.
+/// The command that runs is rebuilt from the checked words (see <see cref="Check(string, out string, out List{string}, out string)"/>),
+/// so bash cannot expand it into something that was not checked.
 /// </summary>
 internal static class GitGuard
 {
     public enum Verdict { Deny, Read, Write }
+
+    /// <summary>One read command: the folder it runs in and its words after the subcommand.</summary>
+    public sealed class GitRead
+    {
+        /// <summary>Full path from cd or -C, or null when none was given or it could not be resolved.</summary>
+        public string Dir;
+        /// <summary>True when cd or -C named a folder that could not be resolved (relative to an unknown folder).</summary>
+        public bool DirUnknown;
+        public List<string> Args;
+    }
 
     private static readonly HashSet<string> ReadCommands = new HashSet<string>(StringComparer.Ordinal)
         { "status", "diff", "log", "show", "rev-parse", "ls-files", "blame" };
@@ -23,12 +36,46 @@ internal static class GitGuard
     private static readonly string[] BannedOptions =
         { "--output", "--ext-diff", "--textconv", "--no-verify", "--exec", "--upload-pack", "--receive-pack", "--amend" };
 
-    public static Verdict Check(string command, out string reason) => Check(command, out reason, out _);
+    // Put before every read command, so a repository's own config cannot make a read run a program:
+    // no index write (so no post-index-change hook), no fsmonitor, no lazy fetch, default signature programs.
+    private static readonly string[] ReadPrefix =
+    {
+        "--no-pager", "--no-optional-locks",
+        "-c", "core.fsmonitor=false",
+        "-c", "protocol.allow=never",
+        "-c", "gpg.program=gpg",
+        "-c", "gpg.ssh.program=ssh-keygen",
+        "-c", "gpg.x509.program=gpgsm",
+    };
+
+    // Put after the subcommand: no external diff program, no textconv filter.
+    private static readonly Dictionary<string, string[]> ReadSuffix = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        ["diff"] = new[] { "--no-ext-diff", "--no-textconv" },
+        ["log"] = new[] { "--no-ext-diff", "--no-textconv" },
+        ["show"] = new[] { "--no-ext-diff", "--no-textconv" },
+        ["blame"] = new[] { "--no-textconv" },
+    };
+
+    public static Verdict Check(string command, out string reason) => Check(command, out reason, out _, out _);
+
+    public static Verdict Check(string command, out string reason, out List<string> writeDirs) =>
+        Check(command, out reason, out writeDirs, out _);
 
     /// <param name="writeDirs">For each add/commit/push, the full path of the folder it runs in.</param>
-    public static Verdict Check(string command, out string reason, out List<string> writeDirs)
+    /// <param name="safeCommand">
+    /// The command to run in place of the original: the same words, each in single quotes so bash expands
+    /// nothing, with <see cref="ReadPrefix"/> and <see cref="ReadSuffix"/> added to read commands. Null when denied.
+    /// </param>
+    public static Verdict Check(string command, out string reason, out List<string> writeDirs, out string safeCommand) =>
+        Check(command, out reason, out writeDirs, out safeCommand, out _);
+
+    /// <param name="reads">Each read command, for <see cref="ReadGuard.CheckGit"/>.</param>
+    public static Verdict Check(string command, out string reason, out List<string> writeDirs, out string safeCommand, out List<GitRead> reads)
     {
+        reads = new List<GitRead>();
         reason = null;
+        safeCommand = null;
         writeDirs = new List<string>();
         if (string.IsNullOrWhiteSpace(command)) return Deny(out reason, "Empty command.");
 
@@ -37,23 +84,39 @@ internal static class GitGuard
         var verdict = Verdict.Read;
         bool sawGit = false;
         string cwd = null; // unknown: the Bash tool keeps its folder between calls
+        bool cwdGiven = false;
+        var rebuilt = new List<List<string>>();
         foreach (var args in segments)
         {
             if (args.Count == 0) return Deny(out reason, "Empty command segment.");
             if (args[0] == "cd")
             {
                 if (args.Count != 2) return Deny(out reason, "cd takes one path.");
+                if (IsNetworkPath(args[1])) return Deny(out reason, "Network paths are not allowed.");
                 cwd = Resolve(cwd, args[1]);
+                cwdGiven = true;
+                rebuilt.Add(args);
                 continue;
             }
             if (args[0] != "git") return Deny(out reason, "Only git commands are allowed.");
             sawGit = true;
 
             string dir = cwd;
+            bool dirGiven = cwdGiven;
+            var globals = new List<string>(); // the -C options, in order
             int i = 1;
             while (i < args.Count && args[i].StartsWith("-"))
             {
-                if (args[i] == "-C" && i + 1 < args.Count) { dir = Resolve(dir, args[i + 1]); i += 2; continue; }
+                if (args[i] == "-C" && i + 1 < args.Count)
+                {
+                    if (IsNetworkPath(args[i + 1])) return Deny(out reason, "Network paths are not allowed.");
+                    dir = Resolve(dir, args[i + 1]);
+                    dirGiven = true;
+                    globals.Add("-C");
+                    globals.Add(args[i + 1]);
+                    i += 2;
+                    continue;
+                }
                 if (args[i] == "--no-pager") { i++; continue; }
                 return Deny(out reason, $"git option {args[i]} is not allowed.");
             }
@@ -65,7 +128,21 @@ internal static class GitGuard
                 if (BannedOptions.Any(b => a == b || a.StartsWith(b + "=")))
                     return Deny(out reason, $"git option {a} is not allowed.");
 
-            if (ReadCommands.Contains(sub)) continue;
+            if (ReadCommands.Contains(sub))
+            {
+                foreach (var a in rest)
+                    if (IsNetworkPath(a)) return Deny(out reason, "Network paths are not allowed.");
+                var line = new List<string> { "git" };
+                line.AddRange(ReadPrefix);
+                line.AddRange(globals);
+                line.Add(sub);
+                if (ReadSuffix.TryGetValue(sub, out var suffix)) line.AddRange(suffix);
+                line.AddRange(rest);
+                rebuilt.Add(line);
+                reads.Add(new GitRead { Dir = dir, DirUnknown = dir == null && dirGiven, Args = rest });
+                continue;
+            }
+            rebuilt.Add(new List<string> { "git", "--no-pager" }.Concat(globals).Append(sub).Concat(rest).ToList());
             if (WriteCommands.Contains(sub) || sub == "push")
             {
                 if (dir == null)
@@ -91,8 +168,26 @@ internal static class GitGuard
             return Deny(out reason, $"git {sub} is not allowed. Allowed: {string.Join(", ", ReadCommands.Concat(WriteCommands))}, push.");
         }
         if (!sawGit) return Deny(out reason, "Only git commands are allowed.");
+        safeCommand = string.Join(" && ", rebuilt.Select(words => string.Join(" ", words.Select(Quote))));
         return verdict;
     }
+
+    // In single quotes bash expands nothing: no braces, globs, tilde, variables or aliases.
+    private static string Quote(string word) => "'" + word.Replace("'", "'\\''") + "'";
+
+    // \\server\share or //server/share, also after "=" or a short option (-O//server/x): opening one sends
+    // the Windows login (NTLM) to that server.
+    private static bool IsNetworkPath(string word)
+    {
+        if (string.IsNullOrEmpty(word)) return false;
+        if (StartsNetwork(word)) return true;
+        int eq = word.IndexOf('=');
+        if (eq >= 0 && StartsNetwork(word.Substring(eq + 1))) return true;
+        return word.Length > 2 && word[0] == '-' && word[1] != '-' && StartsNetwork(word.Substring(2));
+    }
+
+    private static bool StartsNetwork(string s) =>
+        s.Length >= 2 && (s[0] == '\\' || s[0] == '/') && (s[1] == '\\' || s[1] == '/');
 
     /// <summary>
     /// Full path for a cd or -C argument, or null when it cannot be known (relative to an unknown folder).
@@ -143,7 +238,10 @@ internal static class GitGuard
 
     /// <summary>
     /// Shell-style split into '&&'-joined segments of words. Refuses anything that could run another
-    /// program: ; | & < > outside quotes, and $ or ` outside single quotes.
+    /// program: ; | & < > outside quotes, and $ or ` outside single quotes. Also refuses, outside quotes,
+    /// everything bash would expand or drop: { } (brace expansion), * ? [ ] (file names), ( ), ~ (home folder)
+    /// and # (comment). The rebuilt command quotes every word anyway; this keeps Antigravity, which runs
+    /// the original text, to the same words.
     /// </summary>
     private static bool Split(string cmd, out List<List<string>> segments, out string reason)
     {
@@ -195,6 +293,12 @@ internal static class GitGuard
                     if (i + 1 < cmd.Length) word.Append(cmd[++i]);
                     inWord = true;
                     break;
+                case '{': case '}': case '*': case '?': case '[': case ']': case '(': case ')':
+                    reason = $"'{c}' outside quotes is not allowed. Put that word in single quotes."; return false;
+                case '~' when !inWord || (word.Length > 0 && (word[word.Length - 1] == '=' || word[word.Length - 1] == ':')):
+                    reason = "'~' outside quotes is not allowed. Use a full path."; return false;
+                case '#' when !inWord:
+                    reason = "'#' outside quotes is not allowed. Put that word in single quotes."; return false;
                 default:
                     word.Append(c); inWord = true; break;
             }

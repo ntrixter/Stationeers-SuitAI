@@ -47,6 +47,12 @@ internal sealed class RemoteSuitAi : ISuitAi
     // SUIT EDIT / SUIT SHARE as last sent to the host (null = not sent on this link yet).
     private bool? _sentEdit, _sentShare;
 
+    // Use host's notes as last sent to the host in host mode (null = not sent since access was granted).
+    private bool? _sentNotes;
+
+    /// <summary>From the host's state: whether it shares its device notes (null = not heard yet).</summary>
+    public bool? HostSharesNotes { get; private set; }
+
     // Host mode was asked for in this join (asked again only when the player chooses HOST PC or sends a message).
     private bool _askedHost;
 
@@ -182,6 +188,17 @@ internal sealed class RemoteSuitAi : ISuitAi
         _relay.Pump(linked, RelayDownReason);
         SuitMcp.RelayDown = linked ? null : RelayDownReason;
         SendSuitPrefs();
+        SendNotesPref();
+    }
+
+    // The host's Claude for this player uses the shared notes only while this is on.
+    private void SendNotesPref()
+    {
+        if (_access != "allowed" || _sentNotes == null) return; // hello carries it first
+        bool on = SuitAiConfig.UseHostNotes.Value;
+        if (_sentNotes == on) return;
+        _sentNotes = on;
+        SuitAiNet.SendToHost(new JObject { ["op"] = "notes", ["on"] = on });
     }
 
     // The host enforces both settings, so it needs this player's current values.
@@ -264,12 +281,15 @@ internal sealed class RemoteSuitAi : ISuitAi
             {
                 _authTries = 0;
                 // Full resend of this player's sessions from the host.
-                SuitAiNet.SendToHost(new JObject { ["op"] = "hello", ["v"] = 2, ["auto"] = SuitAiConfig.AutoApprove });
+                _sentNotes = SuitAiConfig.UseHostNotes.Value;
+                SuitAiNet.SendToHost(new JObject { ["op"] = "hello", ["v"] = 2, ["auto"] = SuitAiConfig.AutoApprove, ["notes"] = _sentNotes });
             }
         }
         else
         {
             _connected = false;
+            _sentNotes = null;
+            HostSharesNotes = null;
             if (state == "failed" && was != "failed") Log.Warn("Host refused Suit AI access: " + _why);
             if (state != "failed") _authTries = 0;
             if (state == "verified" && was == "verifying") AskHostIfNeeded();
@@ -289,6 +309,7 @@ internal sealed class RemoteSuitAi : ISuitAi
             SevenDay = ReadWindow(h["seven"]);
             var auto = (bool?)h["auto"];
             if (auto.HasValue && auto.Value != SuitAiConfig.AutoApprove) SuitAiConfig.AutoApprove = auto.Value;
+            HostSharesNotes = (bool?)h["notes"];
 
             var byId = _sessions.ToDictionary(s => s.Id);
             _sessions.Clear();

@@ -458,6 +458,8 @@ internal sealed class IcView
         var g = new StringBuilder(mono);
         var c = new StringBuilder(mono);
         string faint = Theme.Hex(Theme.Faint), acc = Theme.Hex(Theme.Accent), warn = Theme.Hex(Theme.Warn), dang = Theme.Hex(Theme.Danger);
+        // Removed lines: light text with a red tint, no strikethrough, so they stay readable on the red row fill.
+        string gone = Theme.Hex(Color.Lerp(Theme.Text, Theme.Danger, 0.3f));
         foreach (var r in rows)
         {
             string mark = r.kind == Kind.Added ? $"<color={acc}>+</color>" : r.kind == Kind.Changed ? $"<color={warn}>~</color>"
@@ -465,7 +467,7 @@ internal sealed class IcView
             string num = r.num >= 0 ? r.num.ToString(CultureInfo.InvariantCulture) : "";
             bool running = r.num >= 0 && r.num == st.Line && st.Status == "RUNNING";
             g.Append(running ? $"<color={acc}>>{num.PadLeft(3)}</color>" : $"<color={faint}>{num.PadLeft(4)}</color>").Append(mark).Append('\n');
-            c.Append(r.kind == Kind.Removed ? $"<color={faint}><s>{Ui.Escape(r.text)}</s></color>" : Syntax(r.text)).Append('\n');
+            c.Append(r.kind == Kind.Removed ? $"<color={gone}>{Ui.Escape(r.text)}</color>" : Syntax(r.text)).Append('\n');
         }
         _gutter.text = g.ToString();
         _code.text = c.ToString();

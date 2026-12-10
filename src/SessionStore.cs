@@ -33,6 +33,10 @@ public sealed class PendingApproval
     public Newtonsoft.Json.Linq.JObject Input;
     public string Detail;
     public bool Resolved;
+    /// <summary>A read outside the read folders: no Auto, and APPROVE + ADD FOLDER instead of APPROVE + SET AUTO.</summary>
+    public bool ReadOutside;
+    /// <summary>The folder APPROVE + ADD FOLDER adds to ReadFolders, or null.</summary>
+    public string Folder;
 }
 
 public sealed class SessionInfo

@@ -144,7 +144,9 @@ internal static class SuitAiHost
                 p.SentHeader = null;
                 p.Sent.Clear();
                 if (o["auto"] != null) ai.AutoApprove = (bool)o["auto"];
+                ai.UseHostNotes = (bool?)o["notes"] == true;
                 break;
+            case "notes": ai.UseHostNotes = (bool?)o["on"] == true; break;
             case "send": ai.Send((string)o["text"]); break;
             case "interrupt": ai.Interrupt(); break;
             case "resolve":
@@ -196,6 +198,7 @@ internal static class SuitAiHost
             ["status"] = ai.Status,
             ["model"] = ai.LastModelName,
             ["auto"] = ai.AutoApprove,
+            ["notes"] = RemoteSandbox.SharedNotes != null, // the host shares its notes
             ["active"] = ai.Active?.Id,
             ["five"] = Window(ai.FiveHour),
             ["seven"] = Window(ai.SevenDay),

@@ -20,7 +20,7 @@ public sealed class SuitAiMod : ModBehaviour
         base.OnLoaded(contentHandler);
         try
         {
-            SuitAiConfig.Load();
+            SuitAiConfig.Load(Config);
             PatchEach(new Harmony(ModId));
             var host = new GameObject("SuitAI");
             DontDestroyOnLoad(host);
@@ -62,6 +62,9 @@ public static class SuitAiConfig
     public static ConfigEntry<string> ClaudePath;
     public static ConfigEntry<string> AgyPath;
     public static ConfigEntry<string> WorkingDirectory;
+    public static ConfigEntry<string> ReadFolders;
+    public static ConfigEntry<bool> LimitReads;
+    public static ConfigEntry<float> GatewayMaxDistance;
     public static ConfigEntry<string> StationMcpServerPath;
     public static ConfigEntry<string> DefaultModel;
     public static ConfigEntry<string> DefaultEffort;
@@ -72,6 +75,8 @@ public static class SuitAiConfig
     public static ConfigEntry<string> AllowedSteamIds;
     public static ConfigEntry<string> RemoteFileTypes;
     public static ConfigEntry<string> SharedNotesDir;
+    public static ConfigEntry<bool> ShareNotes;
+    public static ConfigEntry<bool> UseHostNotes;
     public static ConfigEntry<string> GuestClaude;
     public static ConfigEntry<bool> SuitEdit;
     public static ConfigEntry<bool> SuitShare;
@@ -85,9 +90,16 @@ public static class SuitAiConfig
 
     public static string DataDir { get; private set; }
 
-    public static void Load()
+    /// <param name="modConfig">
+    /// The mod's own ConfigFile from StationeersMods. LaunchPad's mod settings at the main menu list only that
+    /// object's entries, so bind there. A second ConfigFile on the same file would overwrite its changes.
+    /// </param>
+    public static void Load(ConfigFile modConfig)
     {
-        File = new ConfigFile(Path.Combine(Paths.ConfigPath, SuitAiMod.ModId + ".cfg"), true);
+        var path = Path.Combine(Paths.ConfigPath, SuitAiMod.ModId + ".cfg");
+        File = modConfig != null && string.Equals(Path.GetFullPath(modConfig.ConfigFilePath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)
+            ? modConfig
+            : new ConfigFile(path, true);
         Hotkey = File.Bind("General", "Hotkey", new KeyboardShortcut(KeyCode.F6), "Opens and closes the suit AI panel.");
         ClaudePath = File.Bind("General", "ClaudePath", "",
             "Full path to claude.exe. Empty = %USERPROFILE%\\.local\\bin\\claude.exe, then PATH.");
@@ -95,6 +107,13 @@ public static class SuitAiConfig
             "Full path to agy.exe (Google Antigravity CLI), for the Antigravity models. Empty = %LOCALAPPDATA%\\agy\\bin\\agy.exe, then PATH.");
         WorkingDirectory = File.Bind("General", "WorkingDirectory", "",
             "Folder Claude runs in. Its CLAUDE.md and docs are loaded. Empty = BepInEx\\config\\SuitAI\\workspace.");
+        LimitReads = File.Bind("Files", "LimitReads", true,
+            "On = your own Claude reads WorkingDirectory, the Stationpedia, SharedNotesDir and ReadFolders without asking; reading anywhere else shows an Approve/Deny prompt, even with Auto. Off = it reads any file on this PC without asking. Keys, logins, browser data and Steam login files are refused either way. Joining players are always limited to their own workspace.");
+        GatewayMaxDistance = File.Bind("Gateways", "MaxDistance", 300f,
+            new ConfigDescription("Metres a player can be from a StationMCP Gateway for their Suit AI to use it. 0 = no limit. A player whose worn suit, held tablet or laptop, or belt is linked to a powered Logic Transmitter in Passive mode on the gateway's data network reaches it from anywhere. Set by the host: applies to every player's Suit AI in your game, your own included. Other StationMCP clients are not limited.",
+                new AcceptableValueRange<float>(0f, 5000f)));
+        ReadFolders = File.Bind("Files", "ReadFolders", "",
+            "Extra folders your own Claude may read without asking while LimitReads is on, separated by ; (e.g. D:\\Notes; D:\\Projects\\ICcode). APPROVE + ADD FOLDER in the prompt and Read folders in the panel settings add to this list. A folder that holds keys or logins (your user folder, a drive) can't be added.");
         StationMcpServerPath = File.Bind("General", "StationMcpServerPath", "",
             "Full path to StationMCP.Server.exe. Empty = copy the 'stationeers' server from %USERPROFILE%\\.claude.json.");
         DefaultModel = File.Bind("General", "DefaultModel", "sonnet", "Model alias for new sessions: opus, sonnet, haiku or fable, or agy:<model> for Antigravity (e.g. agy:gemini-4-neon).");
@@ -129,7 +148,11 @@ public static class SuitAiConfig
             "File types a joining player's Suit AI may save in their workspace (BepInEx\\config\\SuitAI\\players\\<steamid>\\workspace).");
 
         SharedNotesDir = File.Bind("Multiplayer", "SharedNotesDir", "",
-            "Your device notes folder, shared with joining players' Suit AI (they can read it and save .md files there). Empty = not shared.");
+            "Your device notes folder, for Share notes. Empty = nothing to share.");
+        ShareNotes = File.Bind("Multiplayer", "ShareNotes", false,
+            "Share notes in the panel settings. On = joining players who use your Claude (HOST PC) and turn on Use host's notes can read SharedNotesDir and save .md files there. Your own Claude then reads what they wrote. Off = not shared with anyone.");
+        UseHostNotes = File.Bind("Multiplayer", "UseHostNotes", false,
+            "Use host's notes in the panel settings. When you join a game with HOST PC: On = your Suit AI reads and adds to the host's shared device notes, if the host shares them. Off = it keeps notes in your own workspace on the host's PC.");
 
         GuestClaude = File.Bind("Multiplayer", "GuestClaude", "Auto",
             new ConfigDescription("When you join someone else's game: Mine = your own Claude Code or Antigravity (agy) on this PC (game tools reach the host's game through Suit AI). Host = the host's Claude Code (the host must allow you). Auto = Mine if Claude Code or agy is installed here, else Host. The MY PC / HOST PC button in the panel sets this.",

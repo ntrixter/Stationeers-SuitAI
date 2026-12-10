@@ -21,11 +21,15 @@ internal static class RemoteSandbox
 
     public static bool IsReadTool(string tool) => ReadTools.Contains(tool);
 
-    /// <summary>The host's device notes folder that joining players share (read and write .md), or null.</summary>
+    /// <summary>
+    /// The host's device notes folder while Share notes is on, or null. A joining player's Claude uses it
+    /// (read, and write .md) only when that player also has Use host's notes on.
+    /// </summary>
     public static string SharedNotes
     {
         get
         {
+            if (SuitAiConfig.ShareNotes?.Value != true) return null;
             var dir = SuitAiConfig.SharedNotesDir?.Value;
             if (string.IsNullOrWhiteSpace(dir)) return null;
             try
@@ -50,31 +54,31 @@ internal static class RemoteSandbox
     }
 
     /// <summary>Null when the call may go ahead; otherwise why it is blocked.</summary>
-    public static string Check(string tool, JObject input, string workspace)
+    /// <param name="shared">The shared notes folder for this player, or null when they don't use it.</param>
+    public static string Check(string tool, JObject input, string workspace, string shared)
     {
         if (tool != null && (tool.StartsWith("mcp__stationeers__") || tool.StartsWith(SuitMcp.ToolPrefix))) return null; // game tools, not files
         if (tool == "WebSearch") return null;
         if (tool == "WebFetch") return CheckUrl((string)input["url"]);
 
-        var shared = SharedNotes;
         var roots = shared == null ? new[] { workspace, StationpediaDump.Dir } : new[] { workspace, StationpediaDump.Dir, shared };
         switch (tool)
         {
             case "Read":
-                return InRoots((string)input["file_path"], workspace, roots) ? null : Outside();
+                return InRoots((string)input["file_path"], workspace, roots) ? null : Outside(shared);
             case "Glob":
             {
                 var pattern = (string)input["pattern"] ?? "";
                 if (HasParentStep(pattern)) return "Paths with .. are not allowed.";
-                if (IsRooted(pattern) && !InRoots(RootOfPattern(pattern), workspace, roots)) return Outside();
+                if (IsRooted(pattern) && !InRoots(RootOfPattern(pattern), workspace, roots)) return Outside(shared);
                 var path = (string)input["path"];
-                return string.IsNullOrEmpty(path) || InRoots(path, workspace, roots) ? null : Outside();
+                return string.IsNullOrEmpty(path) || InRoots(path, workspace, roots) ? null : Outside(shared);
             }
             case "Grep":
             {
                 if (HasParentStep((string)input["glob"])) return "Paths with .. are not allowed.";
                 var path = (string)input["path"];
-                return string.IsNullOrEmpty(path) || InRoots(path, workspace, roots) ? null : Outside();
+                return string.IsNullOrEmpty(path) || InRoots(path, workspace, roots) ? null : Outside(shared);
             }
             case "Edit":
             case "Write":
@@ -145,7 +149,8 @@ internal static class RemoteSandbox
         return ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || (b[0] & 0xFE) == 0xFC;
     }
 
-    private static string Outside() => "Joining players can only use files in their own workspace, the Stationpedia and the shared device notes.";
+    private static string Outside(string shared) =>
+        "Joining players can only use files in their own workspace" + (shared != null ? ", the Stationpedia and the shared device notes." : " and the Stationpedia.");
 
     private static bool InRoots(string path, string workspace, string[] roots)
     {
