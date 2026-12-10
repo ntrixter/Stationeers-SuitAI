@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.7.1</Version>
+  <Version>0.8.0</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
@@ -25,6 +25,7 @@ Runs on [b]Claude Code[/b] (Claude models) or [b]Google Antigravity[/b] (Gemini 
 [*]Chips outside IC Housings: Laptop, Advanced Tablet, AIMeE, Survival Belt and devices such as Filtration or Air Conditioners.
 [*]Suits: read the suits players are wearing, online or offline. Hardsuit and HARM suits can also be changed while SUIT EDIT is on.
 [*]Writes go through an Approve/Deny prompt, or AUTO if you trust it. The same checks apply with Claude Code and Antigravity.
+[*]File reads stay in the AI's own folder, the Stationpedia, your notes and folders you add; anything else asks first.
 [*]Usage meters: your 5-hour and weekly limits (Claude account, or Antigravity quota for Antigravity models) and how full the conversation's context is.
 [/list]
 
@@ -35,6 +36,7 @@ Host and players need the same Suit AI version. A joining player picks:
 [*][b]HOST PC[/b]: the host's Claude Code, if the host turns on host mode for that player in PLAYERS. Antigravity is not offered through the host.
 [/list]
 Windows dedicated servers work too: host mode there comes from AllowedSteamIds in the server's config.
+The host sets how far a player can be from a StationMCP Gateway for their Suit AI to use it (300 m by default). A suit, tablet, laptop or belt linked to a passive Logic Transmitter on the gateway's network reaches it from anywhere.
 
 [h2]Setup[/h2]
 [olist]
@@ -45,7 +47,7 @@ Windows dedicated servers work too: host mode there comes from AllowedSteamIds i
 [/olist]
 Full guide and source (MIT): [url=https://github.com/ntrixter/Stationeers-SuitAI]github.com/ntrixter/Stationeers-SuitAI[/url]
 
-Settings: BepInEx\config\com.local.suitai.cfg
+Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.cfg
   </Description>
 
   <InGameDescription><![CDATA[<size=30><color=#ffa500>Suit AI</color></size>
@@ -59,16 +61,15 @@ Suits: Suit AI reads the suits players are wearing, online or offline. Basic sui
 
 Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity, reaching the host's game through Suit AI) or HOST PC (the host's Claude Code, if the host turns on host mode for them in PLAYERS). Host and players need the same Suit AI version.
 
-Settings: BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
+Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
-[h3]Version 0.7.1[/h3]
+[h3]Version 0.8.0[/h3]
 [list]
-[*]The ACCEPT, ALWAYS and DENY buttons for a joining player no longer overlap.
-[*]F6 opens the panel even when the game still thinks another key is held, for example after Alt+Tab or a screenshot shortcut, or while walking.
-[*]Characters the game font cannot show, such as the minus sign, dashes and curly quotes, are shown as plain ones instead of boxes.
-[*]IC view: line numbers stay in one column in the diff, and the highlight bands stay on their lines.
-[*]IC view shows lines and size against the chip limits (128 lines, 4096 bytes), as the game counts them.
+[*]Gateway range: the host sets how far a player can be from a StationMCP Gateway for their Suit AI to use it (Gateways / MaxDistance, 300 m by default, 0 = no limit). It is measured from that player's own character. A worn suit, a tablet or laptop in hand, or a belt linked to a powered Logic Transmitter in Passive mode on the gateway's network reaches it from anywhere. The AI sees which gateways are in reach.
+[*]All Suit AI settings now show in the mod settings at the main menu.
+[*]IC view: removed lines in the diff are easier to read.
+[*]Security patches.
 [/list]
   </ChangeLog>
 
