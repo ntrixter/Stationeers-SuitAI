@@ -178,21 +178,8 @@ internal static class RemoteSandbox
     }
 
     // A junction or symlink inside a root could point anywhere; refuse paths through one.
-    private static bool CrossesLink(string root, string full)
-    {
-        try
-        {
-            var dir = full;
-            while (dir.Length > root.Length)
-            {
-                if ((File.Exists(dir) || Directory.Exists(dir)) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return true;
-                dir = Path.GetDirectoryName(dir);
-                if (dir == null) break;
-            }
-        }
-        catch { return true; }
-        return false;
-    }
+    // Deduplicated and other non-link reparse points are ordinary files (see PathLinks).
+    private static bool CrossesLink(string root, string full) => PathLinks.CrossesLink(root, full);
 
     private static bool HasParentStep(string s) =>
         !string.IsNullOrEmpty(s) && s.Replace('\\', '/').Split('/').Any(seg => seg == "..");

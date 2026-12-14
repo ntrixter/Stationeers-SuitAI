@@ -357,20 +357,8 @@ internal static class ReadGuard
     }
 
     // A junction or symlink inside a read folder could point anywhere, so a path through one asks.
-    private static bool CrossesLink(string root, string full)
-    {
-        try
-        {
-            var dir = full;
-            while (dir != null && dir.Length > root.TrimEnd('\\').Length)
-            {
-                if ((File.Exists(dir) || Directory.Exists(dir)) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return true;
-                dir = Path.GetDirectoryName(dir);
-            }
-        }
-        catch { return true; }
-        return false;
-    }
+    // Deduplicated and other non-link reparse points are ordinary files (see PathLinks).
+    private static bool CrossesLink(string root, string full) => PathLinks.CrossesLink(root, full);
 
     // 8.3 short names (PROGRA~1) would get past the name checks.
     private static bool HasShortName(string path) => Regex.IsMatch(path, @"~\d");
