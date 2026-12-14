@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.8.0</Version>
+  <Version>0.8.1</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
@@ -64,6 +64,12 @@ Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity,
 Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
+[h3]Version 0.8.1[/h3]
+[list]
+[*]Fixed "Blocked by Suit AI" when reading some Stationpedia pages (such as index.md) on Windows Server hosts with Data Deduplication. Deduplicated and cloud placeholder files are no longer mistaken for links; symlinks and junctions are still refused.
+[*]HOST PC players: clearer instructions for the AI, listing exactly which tools and folders it may use, so it stops trying shell, git or paths outside its folders.
+[/list]
+
 [h3]Version 0.8.0[/h3]
 [list]
 [*]Gateway range: the host sets how far a player can be from a StationMCP Gateway for their Suit AI to use it (Gateways / MaxDistance, 300 m by default, 0 = no limit). It is measured from that player's own character. A worn suit, a tablet or laptop in hand, or a belt linked to a powered Logic Transmitter in Passive mode on the gateway's network reaches it from anywhere. The AI sees which gateways are in reach.
