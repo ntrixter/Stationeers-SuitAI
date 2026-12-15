@@ -9,6 +9,20 @@ about your station, through the StationMCP mod's sidecar and an AI CLI on your P
 
 It covers single player, listen hosts, joining players and Windows dedicated servers.
 
+## The panel
+
+- **F6** opens and closes it. **Esc** closes it (or closes a popup or the settings first).
+- Settings (sliders icon): colours (six palettes or your own), **Size** 0.6x to 1.25x, **Opacity** 100% to 40%
+  (backgrounds only; text stays solid), tool steps, alert sounds and notices, suit edit and share, read folders.
+- **PIN** in the header keeps the panel on screen while you walk, look and use tools:
+  - hold Left Alt (the game's Mouse Control key, so a rebind follows it) and click the panel to use it;
+  - click outside it or press Esc to get game control back;
+  - F6 also gives it focus so you can type straight away. Close it with the X or F6 while it has focus.
+  - While pinned and not in use, the panel ignores clicks, so the crosshair can't hit it by accident.
+- **IC** opens the IC view beside the chat. **WRITES: ASK / AUTO** sets whether changes wait for Approve.
+- All settings are also in the mod settings at the main menu, or `BepInEx\config\com.local.suitai.cfg`
+  (`Appearance.UiScale`, `Appearance.Opacity`, `Appearance.Pinned`, ...).
+
 Install: subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3853152005).
 Full setup, including the LaunchPad repo install without the Workshop: [INSTALL.md](INSTALL.md).
 

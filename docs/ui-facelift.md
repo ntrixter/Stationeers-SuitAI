@@ -23,12 +23,13 @@ Selectable in settings, saved as `Appearance.Palette`. Default P1.
 Changing the palette rebuilds the panel and re-renders the chat.
 
 ## Layout
-- Header, left to right: `SUIT·AI`, status, session ▾, + NEW, (space), PLAYERS (hosting only, with waiting count), MY PC / HOST PC (joined only), model · effort ▾, IC ◧, WRITES: ASK/AUTO, settings, close.
+- Header, left to right: `SUIT·AI`, status, session ▾, + NEW, (space), PLAYERS (hosting only, with waiting count), MY PC / HOST PC (joined only), model · effort ▾, IC ◧, WRITES: ASK/AUTO, PIN, settings, close. The status label sizes to its text (ellipsis past a limit) and does not repeat MY PC / HOST PC.
 - Settings popover slides in from the right of the chat area:
   - Chat: tool steps
   - Alerts: sound, volume, toasts, toast time
   - Suit: suit edit, suit share
-  - Panel: palette (with swatches), size (`Appearance.UiScale`)
+  - Panel: palette (with swatches), size (`Appearance.UiScale`, 0.6x to 1.25x), opacity (`Appearance.Opacity`, backgrounds only)
+- PIN (0.8.2, `Appearance.Pinned`): the panel stays open while the player plays. The game unlocks the cursor while the Mouse Control key (Left Alt) is held or an `IModal` asks for it, and stops walking/looking while the cursor is free, so the pinned panel asks for the cursor only while it has focus. Alt+click gives focus; a click outside (on release) or Esc takes it away; F6 gives focus. Without focus the window's `CanvasGroup.blocksRaycasts` is off unless the cursor is free, because the game's input module reads the mouse at the crosshair while locked.
 - Input, then a thin usage strip below it (5H, 7D, CTX with full reset times).
 
 ## Chat

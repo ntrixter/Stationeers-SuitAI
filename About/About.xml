@@ -17,7 +17,8 @@ Runs on [b]Claude Code[/b] (Claude models) or [b]Google Antigravity[/b] (Gemini 
 
 [h2]What it does[/h2]
 [list]
-[*]Chat in a suit HUD panel with six colour palettes (or your own), adjustable size and opacity. Pin it to keep it on screen while you play. Choose the model and thinking effort; the model list shows the programs installed on your PC.
+[*]Chat in a suit HUD panel with six colour palettes (or your own), adjustable size (0.6x to 1.25x) and opacity. Choose the model and thinking effort; the model list shows the programs installed on your PC.
+[*]PIN keeps the panel on screen while you walk and work, so you can read its instructions. Hold Left Alt and click it to use it; click outside it to get control back.
 [*]Replies with tables and coloured text. Select text with the mouse and copy it with Ctrl+C.
 [*]IC view beside the chat: the IC code the AI reads or changes, live, with the running line, errors and what changed.
 [*]With the panel closed, a reply or approval shows as a short notice at the top of the screen, with a sound.
@@ -53,7 +54,7 @@ Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.
   <InGameDescription><![CDATA[<size=30><color=#ffa500>Suit AI</color></size>
 <b>WARNING:</b> <color=#ff0000>This is a StationeersLaunchPad mod. It requires BepInEx, StationeersLaunchPad, the StationMCP mod and the Claude Code CLI or the Google Antigravity CLI (agy).</color>
 
-Press F6 to open the suit AI panel.
+Press F6 to open the suit AI panel. PIN in its header keeps it on screen while you play: hold Left Alt and click it to use it, click outside it to get control back.
 
 Uses the Claude Code CLI or the Google Antigravity CLI installed on this computer, signed in with your own account, plus the StationMCP sidecar (taken from the StationMCP mod) for access to your logic networks. The model list shows the programs that are installed.
 
@@ -77,14 +78,6 @@ Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.
 [list]
 [*]Fixed "Blocked by Suit AI" when reading some Stationpedia pages (such as index.md) on Windows Server hosts with Data Deduplication. Deduplicated and cloud placeholder files are no longer mistaken for links; symlinks and junctions are still refused.
 [*]HOST PC players: clearer instructions for the AI, listing exactly which tools and folders it may use, so it stops trying shell, git or paths outside its folders.
-[/list]
-
-[h3]Version 0.8.0[/h3]
-[list]
-[*]Gateway range: the host sets how far a player can be from a StationMCP Gateway for their Suit AI to use it (Gateways / MaxDistance, 300 m by default, 0 = no limit). It is measured from that player's own character. A worn suit, a tablet or laptop in hand, or a belt linked to a powered Logic Transmitter in Passive mode on the gateway's network reaches it from anywhere. The AI sees which gateways are in reach.
-[*]All Suit AI settings now show in the mod settings at the main menu.
-[*]IC view: removed lines in the diff are easier to read.
-[*]Security patches.
 [/list]
   </ChangeLog>
 

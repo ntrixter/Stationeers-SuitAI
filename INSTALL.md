@@ -102,7 +102,7 @@ If Claude Code or agy is installed, Suit AI starts in MY PC mode; otherwise in H
 
 1. Host: load the save and open it to multiplayer.
 2. Joining PC: join by Steam (friends list) or by IP.
-3. Joining PC: press F6. The status line shows the mode.
+3. Joining PC: press F6. The MY PC / HOST PC button in the header shows the mode.
    - **MY PC**: ask about a device on the host's station. Claude's game tools should answer from the host's game.
    - **HOST PC** (press the MY PC button to switch): send a message. The banner goes CHECKING STEAM ID, then
      WAITING FOR HOST TO ACCEPT.
