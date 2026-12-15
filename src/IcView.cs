@@ -76,7 +76,7 @@ internal sealed class IcView
     {
         _size = GameStyle.SmallSize;
         _root = Ui.Rect("IcView", parent);
-        Ui.Box(_root, Theme.Raised, Theme.Line);
+        Ui.Box(_root, Theme.Pane(Theme.Raised), Theme.Line);
         Ui.Column(_root, 6 * k, new RectOffset((int)(10 * k), (int)(10 * k), (int)(8 * k), (int)(8 * k)));
         _layout = Ui.Layout(_root, minW: 280 * k, prefW: 420 * k, flexW: 0, flexH: 1);
 

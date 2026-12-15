@@ -47,9 +47,11 @@ internal static class Theme
     {
         var id = SuitAiConfig.Palette?.Value ?? "P1";
         var custom = SuitAiConfig.CustomPalette?.Value ?? DefaultCustom;
-        if (id == _loadedId && custom == _loadedCustom) return false;
+        var opacity = Mathf.Clamp(SuitAiConfig.Opacity?.Value ?? 1f, 0.25f, 1f);
+        if (id == _loadedId && custom == _loadedCustom && Mathf.Approximately(opacity, Opacity)) return false;
         _loadedId = id;
         _loadedCustom = custom;
+        Opacity = opacity;
         Current = Resolve(id, custom);
         Version++;
         return true;
@@ -76,7 +78,16 @@ internal static class Theme
 
     // ---------- derived colours ----------
 
-    public static Color Bg => WithAlpha(Current.Bg, 0.97f);
+    /// <summary>The Opacity setting: how solid the window background is. Text and lines are not affected.</summary>
+    public static float Opacity { get; private set; } = 1f;
+
+    /// <summary>
+    /// A pane inside the window (chat, settings, IC view, input). It sits on top of the window background, so it gets
+    /// Opacity squared: solid at 1, and the two layers together stay close to the chosen opacity below that.
+    /// </summary>
+    public static Color Pane(Color c) => WithAlpha(c, c.a * Opacity * Opacity);
+
+    public static Color Bg => WithAlpha(Current.Bg, 0.97f * Opacity);
     public static Color Line => Current.Line;
     public static Color Text => Current.Text;
     public static Color Dim => Current.Dim;

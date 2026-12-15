@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.8.1</Version>
+  <Version>0.8.2</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
@@ -17,7 +17,7 @@ Runs on [b]Claude Code[/b] (Claude models) or [b]Google Antigravity[/b] (Gemini 
 
 [h2]What it does[/h2]
 [list]
-[*]Chat in a suit HUD panel with six colour palettes (or your own). Choose the model and thinking effort; the model list shows the programs installed on your PC.
+[*]Chat in a suit HUD panel with six colour palettes (or your own), adjustable size and opacity. Pin it to keep it on screen while you play. Choose the model and thinking effort; the model list shows the programs installed on your PC.
 [*]Replies with tables and coloured text. Select text with the mouse and copy it with Ctrl+C.
 [*]IC view beside the chat: the IC code the AI reads or changes, live, with the running line, errors and what changed.
 [*]With the panel closed, a reply or approval shows as a short notice at the top of the screen, with a sound.
@@ -64,6 +64,15 @@ Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity,
 Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
+[h3]Version 0.8.2[/h3]
+[list]
+[*]PIN in the panel header: the window stays on screen while you walk, look and work. Hold Left Alt (the game's Mouse Control key) and click the window to use it; click outside it or press Esc to get game control back. F6 also gives it focus.
+[*]Opacity in the panel settings (100% to 40%): the window background lets the game show through. Text stays solid.
+[*]Smaller panel sizes: 0.6x and 0.7x.
+[*]Fixed the header status running under the session name when joined to a host (HOST PC). The header no longer repeats MY PC or HOST PC, which the mode button already shows.
+[*]Fixed settings with long notes (Share notes) overlapping the heading above them.
+[/list]
+
 [h3]Version 0.8.1[/h3]
 [list]
 [*]Fixed "Blocked by Suit AI" when reading some Stationpedia pages (such as index.md) on Windows Server hosts with Data Deduplication. Deduplicated and cloud placeholder files are no longer mistaken for links; symlinks and junctions are still refused.

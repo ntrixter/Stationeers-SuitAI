@@ -16,13 +16,22 @@ namespace SuitAI;
 /// The Suit AI window in the mod's own "Suit HUD" style (see docs/ui-facelift.md). Colours come from
 /// <see cref="Theme"/>; the game supplies only its font and canvas.
 /// Registers as an IModal while open so the game keeps the cursor free, like the Stationpedia.
+/// Pinned (PIN in the header): the window stays on screen while the player walks. It frees the cursor only while it
+/// has focus. Holding the game's Mouse Control key (Left Alt by default) frees the cursor as usual; a click on the
+/// window then gives it focus, and a click outside it gives control back to the game.
 /// </summary>
 public sealed class SuitAiPanel : MonoBehaviour, IModal
 {
     private const string InputStateKey = "SuitAI";
 
     public static SuitAiPanel Instance { get; private set; }
-    public bool UnlockCursor => _open;
+    // The game re-checks this every frame (MouseModeController.Check): while pinned and not focused, the cursor stays
+    // locked so the player can walk, look and use their hands.
+    public bool UnlockCursor => _open && (!Pinned || _focused);
+    private static bool Pinned => SuitAiConfig.Pinned.Value;
+    private bool _focused, _clickOutside;
+    /// <summary>Open and taking the player's input (not pinned in the background).</summary>
+    private bool HasFocus => _open && (!Pinned || _focused);
 
     private ISuitAi _ai;
     private SuitAiController _local;
@@ -44,6 +53,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private CanvasGroup _group;
     private Image _statusDot;
     private TextMeshProUGUI _status;
+    private LayoutElement _statusLayout;
     private sealed class Meter
     {
         public RectTransform Bar;
@@ -51,6 +61,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         public TextMeshProUGUI Detail;
     }
     private Meter _five, _seven, _context;
+    private Ui.Btn _pinBtn;
     private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _writesBtn, _sendBtn, _modeBtn, _playersBtn, _icBtn, _gearBtn;
     private int _playersVersion = -1;
     private ScrollRect _chatScroll, _listScroll;
@@ -158,7 +169,9 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         catch { pressed = false; }
         if (pressed)
         {
-            if (_open) Close();
+            // Pinned in the background: the hotkey gives the panel focus, so the player can type straight away.
+            if (_open && !HasFocus) Focus(true);
+            else if (_open) Close();
             else if (CanOpen()) Open();
             else Log.Info($"Hotkey ignored: inGame={InGame()} built={_built} inputState={SafeInputState()}");
         }
@@ -181,6 +194,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         if (_accessVersion != SuitAiAccess.Version) RebuildAccess();
         if (_popup == Popup.Players && _playersVersion != SuitAiAccess.Version) _listDirty = true;
         if (!_open) return;
+        Guard("pin", UpdatePin);
 
         if (_anim < 1f)
         {
@@ -264,15 +278,17 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         catch { return true; }
     }
 
-    public static bool IsOpen => Instance != null && Instance._open;
+    /// <summary>Open and taking input. A pinned panel in the background does not count, so Enter opens the game's chat.</summary>
+    public static bool IsOpen => Instance != null && Instance.HasFocus;
 
     public static bool ConsumeEscape()
     {
         var p = Instance;
-        if (p == null || !p._open) return false;
+        if (p == null || !p.HasFocus) return false;
         if (SelectableText.HasSelection) { SelectableText.ClearActive(); return true; }
         if (p._popup != Popup.None) { p.SetPopup(Popup.None); return true; }
         if (p._settingsOpen) { p.SetSettings(false); return true; }
+        if (Pinned) { p.Unfocus(); return true; }
         p.Close();
         return true;
     }
@@ -281,6 +297,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     {
         if (!_built && !TryBuild()) { Log.Warn("Panel could not be built yet."); return; }
         _open = true;
+        _focused = true;
+        _clickOutside = false;
         _anim = 0f;
         _group.alpha = 0f;
         _window.gameObject.SetActive(true);
@@ -298,6 +316,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private void Close()
     {
         _open = false;
+        _focused = false;
+        if (_group) _group.blocksRaycasts = true;
         SetPopup(Popup.None);
         SelectableText.ClearActive();
         if (_window) _window.gameObject.SetActive(false);
@@ -309,6 +329,83 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             if (es && _input && es.currentSelectedGameObject == _input.gameObject) es.SetSelectedGameObject(null);
         }
         catch (Exception e) { Log.Warn("Close cleanup failed: " + e.Message); }
+    }
+
+    // ---------- pin ----------
+
+    private void UpdatePin()
+    {
+        if (!Pinned)
+        {
+            _focused = true;
+            _clickOutside = false;
+            _group.blocksRaycasts = true;
+            return;
+        }
+        // The game's input module reads the mouse at the crosshair while the cursor is locked, so a background
+        // window would catch clicks meant for the game. It takes clicks only while the cursor is free.
+        bool cursorFree = UnityEngine.Cursor.visible;
+        _group.blocksRaycasts = _focused || cursorFree;
+
+        var over = PointerOverWindow();
+        if (!_focused)
+        {
+            if (cursorFree && UnityEngine.Input.GetMouseButtonDown(0) && over) Focus(false);
+            return;
+        }
+        // Focused: a click outside the window gives control back. Act on release, so the press is not also
+        // the game's primary action once the cursor locks.
+        if (UnityEngine.Input.GetMouseButtonDown(0) && !over) _clickOutside = true;
+        if (_clickOutside && !UnityEngine.Input.GetMouseButton(0)) { _clickOutside = false; Unfocus(); }
+    }
+
+    private bool PointerOverWindow()
+    {
+        var canvas = _window.GetComponentInParent<Canvas>();
+        var root = canvas ? canvas.rootCanvas : null;
+        Camera cam = root && root.renderMode != RenderMode.ScreenSpaceOverlay ? root.worldCamera : null;
+        return RectTransformUtility.RectangleContainsScreenPoint(_window, UnityEngine.Input.mousePosition, cam);
+    }
+
+    private void Focus(bool typing)
+    {
+        if (!_open) return;
+        _focused = true;
+        _clickOutside = false;
+        _group.blocksRaycasts = true;
+        if (typing) FocusInput();
+    }
+
+    /// <summary>Pinned: stay on screen but give the keyboard and mouse back to the game.</summary>
+    private void Unfocus()
+    {
+        _focused = false;
+        _clickOutside = false;
+        SetPopup(Popup.None);
+        SelectableText.ClearActive();
+        try
+        {
+            var es = EventSystem.current;
+            if (es && es.currentSelectedGameObject && es.currentSelectedGameObject.transform.IsChildOf(_window))
+                es.SetSelectedGameObject(null);
+            if (_input) _input.DeactivateInputField();
+            KeyManager.RemoveInputState(InputStateKey);
+        }
+        catch (Exception e) { Log.Warn("Unfocus cleanup failed: " + e.Message); }
+    }
+
+    /// <summary>The game's Mouse Control key (frees the cursor while held). Players can rebind it.</summary>
+    private static string MouseControlKey()
+    {
+        try { return KeyMap.MouseControl.ToString(); }
+        catch { return "LeftAlt"; }
+    }
+
+    private void TogglePin()
+    {
+        SuitAiConfig.Pinned.Value = !SuitAiConfig.Pinned.Value;
+        _focused = true; // pinning keeps focus until the player clicks outside; unpinning is the normal open panel
+        _clickOutside = false;
     }
 
     // ---------- build ----------
@@ -445,7 +542,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Ui.Layout(_statusDot, minW: 8 * k, prefW: 8 * k, minH: 8 * k, prefH: 8 * k);
         _status = Ui.Text(bar, "", GameStyle.SmallSize * 0.9f, Theme.Dim, TextAlignmentOptions.MidlineLeft, false, "Status");
         _status.characterSpacing = 4f;
-        Ui.Layout(_status, minW: 70 * k, prefW: 110 * k);
+        _status.overflowMode = TextOverflowModes.Ellipsis;
+        _statusLayout = Ui.Layout(_status, minW: 70 * k, prefW: 110 * k);
 
         _sessionBtn = Chip(bar, "", () => SetPopup(_popup == Popup.Sessions ? Popup.None : Popup.Sessions), Ui.Tone.Normal, "Session");
         _sessionBtn.Label.overflowMode = TextOverflowModes.Ellipsis;
@@ -473,6 +571,9 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _icBtn = Chip(bar, "IC", () => SetIc(!_icOpen), Ui.Tone.Normal, "IC");
         _icBtn.FitWidth(12 * k, 52 * k);
         _writesBtn = Chip(bar, "WRITES: ASK", () => _ai.AutoApprove = !_ai.AutoApprove, Ui.Tone.Normal, "Writes");
+
+        _pinBtn = Chip(bar, "PIN", TogglePin, Ui.Tone.Normal, "Pin");
+        _pinBtn.FitWidth(10 * k, 44 * k);
 
         _gearBtn = Ui.IconButton(bar, Sprites.Sliders, () => SetSettings(!_settingsOpen), h, Ui.Tone.Normal, "Settings");
         var close = Ui.IconButton(bar, Sprites.Cross, Close, h, Ui.Tone.Ghost, "Close");
@@ -537,7 +638,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
         _chatBox = Ui.Rect("ChatBox", body);
         Ui.Layout(_chatBox, flexW: 1, minW: ChatMinW * k);
-        Ui.Box(_chatBox, Color.Lerp(Theme.Current.Bg, Color.black, 0.25f), Theme.Faint);
+        Ui.Box(_chatBox, Theme.Pane(Color.Lerp(Theme.Current.Bg, Color.black, 0.25f)), Theme.Faint);
 
         var chatHost = Ui.Rect("Chat", _chatBox);
         Ui.Stretch(chatHost, 4 * k, 4 * k, 4 * k, 4 * k);
@@ -556,7 +657,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
         // Settings pane, then the IC view, to the right of the chat.
         _settingsPane = Ui.Rect("Settings", body);
-        Ui.Box(_settingsPane, Theme.Raised, Theme.Line);
+        Ui.Box(_settingsPane, Theme.Pane(Theme.Raised), Theme.Line);
         Ui.Layout(_settingsPane, minW: 260 * k, prefW: 300 * k, flexW: 0);
         var sHost = Ui.Rect("Scroll", _settingsPane);
         Ui.Stretch(sHost, 2, 2, 2, 2);
@@ -736,10 +837,11 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             field.image.color = Color.white;
             field.transition = Selectable.Transition.ColorTint;
             var cb = ColorBlock.defaultColorBlock;
-            cb.normalColor = Theme.Raised;
-            cb.highlightedColor = Color.Lerp(Theme.Raised, Theme.Line, 0.5f);
-            cb.selectedColor = Theme.Raised;
-            cb.pressedColor = Theme.Raised;
+            var fill = Theme.Pane(Theme.Raised);
+            cb.normalColor = fill;
+            cb.highlightedColor = Theme.Pane(Color.Lerp(Theme.Raised, Theme.Line, 0.5f));
+            cb.selectedColor = fill;
+            cb.pressedColor = fill;
             cb.colorMultiplier = 1f;
             field.colors = cb;
             Ui.Outline((RectTransform)field.transform, Theme.Line);
@@ -823,10 +925,16 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Color dot = _ai.PendingApprovals > 0 ? Theme.Warn : _ai.Busy ? Theme.Accent : Color.Lerp(Theme.Dim, Theme.Accent, 0.5f);
         if (_ai.Busy && _ai.PendingApprovals == 0) dot.a = 0.45f + 0.55f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 3f));
         _statusDot.color = dot;
-        var banner = _ai == _local && _remote != null ? _remote.RelayBanner : _ai.Banner;
+        var banner = HeaderBanner(_ai == _local && _remote != null ? _remote.RelayBanner : _ai.Banner);
         var status = _ai.PendingApprovals > 0 ? "APPROVAL" : _ai.Status.ToUpperInvariant();
         var statusText = banner == null ? status : $"{status}  <color={Theme.Hex(Theme.Warn)}>{Ui.Escape(banner)}</color>";
-        if (_status.text != statusText) _status.text = statusText;
+        if (_status.text != statusText)
+        {
+            // The label was a fixed 110 wide, so a banner after the status (HOST PC, LINKING TO HOST) ran on under the
+            // session chip. Size it to its text, up to a limit, and cut the rest with an ellipsis.
+            _status.text = statusText;
+            _statusLayout.preferredWidth = Mathf.Min(_status.GetPreferredValues(statusText).x + 4 * _k, 360 * _k);
+        }
         _status.color = _ai.PendingApprovals > 0 ? Theme.Warn : Theme.Dim;
 
         bool joined = _remote != null;
@@ -876,6 +984,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _writesBtn.FitWidth(10 * _k);
         _writesBtn.SetTone(auto ? Ui.Tone.Warn : Ui.Tone.Normal);
         _gearBtn.SetTone(_settingsOpen ? Ui.Tone.Selected : Ui.Tone.Normal);
+        _pinBtn.SetTone(Pinned ? Ui.Tone.Selected : Ui.Tone.Normal);
 
         _sendBtn.SetText(_ai.Busy ? "STOP" : "SEND");
         _sendBtn.SetTone(_ai.Busy ? Ui.Tone.Danger : Ui.Tone.Accent);
@@ -883,6 +992,14 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         SetUsage(_five, _ai.FiveHour, false);
         SetUsage(_seven, _ai.SevenDay, true);
         SetContext(_ai.Active);
+    }
+
+    /// <summary>The MY PC / HOST PC chip already says which Claude is in use, so the header does not repeat it.</summary>
+    private static string HeaderBanner(string banner)
+    {
+        if (banner == null || banner == "HOST PC" || banner == "MY PC") return null;
+        const string mine = "MY PC  ·  ";
+        return banner.StartsWith(mine, StringComparison.Ordinal) ? banner.Substring(mine.Length) : banner;
     }
 
     private static void SetUsage(Meter m, UsageWindow w, bool weekly)
@@ -913,12 +1030,13 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _toasts.SetHidden(_open || !SuitAiConfig.Toasts.Value || !InGame());
 
         // A reply finished.
-        if (_wasBusy && !_ai.Busy && !_open)
+        if (_wasBusy && !_ai.Busy && !HasFocus)
         {
             var last = _ai.Active?.Log?.LastOrDefault(e => e.Kind == EntryKind.Assistant || e.Kind == EntryKind.Error);
             bool error = last?.Kind == EntryKind.Error;
-            _toasts.Show("reply", Toasts.FirstLine(last?.Text) + $"  ·  <color={Theme.Hex(Theme.Dim)}>{key}</color>",
-                error ? Theme.Danger : Theme.Accent, SuitAiConfig.ToastSeconds.Value);
+            if (!_open) // a pinned panel shows the reply itself
+                _toasts.Show("reply", Toasts.FirstLine(last?.Text) + $"  ·  <color={Theme.Hex(Theme.Dim)}>{key}</color>",
+                    error ? Theme.Danger : Theme.Accent, SuitAiConfig.ToastSeconds.Value);
             AlertSound.Play(AlertSound.Kind.Reply);
         }
 
@@ -931,7 +1049,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             var pending = _ai.Active?.Log?.FirstOrDefault(e => e.Approval != null && !e.Approval.Resolved);
             var what = pending?.Approval?.ToolName != null ? SuitAiController.ToolLabel(pending.Approval.ToolName) : FirstWord(pending?.Text);
             _toasts.Show("approval", $"approval needed: {Ui.Escape(what)}  ·  <color={Theme.Hex(Theme.Dim)}>{key}</color>", Theme.Warn, 0);
-            if (approvals > _lastApprovals && !_open) AlertSound.Play(AlertSound.Kind.Attention);
+            if (approvals > _lastApprovals && !HasFocus) AlertSound.Play(AlertSound.Kind.Attention);
         }
         else _toasts.Remove("approval");
         _lastApprovals = approvals;
@@ -941,7 +1059,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         foreach (var w in waiting)
         {
             _toasts.Show("access:" + w.SteamId, $"{Ui.Escape(w.SteamName ?? w.GameName ?? "a player")} wants access  ·  <color={Theme.Hex(Theme.Dim)}>{key}</color>", Theme.Warn, 0);
-            if (_accessToasted.Add(w.SteamId) && !_open) AlertSound.Play(AlertSound.Kind.Attention);
+            if (_accessToasted.Add(w.SteamId) && !HasFocus) AlertSound.Play(AlertSound.Kind.Attention);
         }
         _accessToasted.RemoveWhere(id => !ids.Contains(id));
         _toasts.RemoveWhere(k => k.StartsWith("access:") && !ids.Contains(ulong.TryParse(k.Substring(7), out var id) ? id : 0));
@@ -1063,12 +1181,20 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Swatches();
         Cycle("Size", Scale.ToString("0.##", CultureInfo.InvariantCulture) + "x", () =>
         {
-            float[] steps = { 0.8f, 0.9f, 1f, 1.1f, 1.25f };
+            float[] steps = { 0.6f, 0.7f, 0.8f, 0.9f, 1f, 1.1f, 1.25f };
             var cur = Scale;
             SuitAiConfig.UiScale.Value = steps.FirstOrDefault(s => s > cur + 0.01f) is var n && n > 0 ? n : steps[0];
             _window.localScale = Vector3.one * Scale;
             ClampWindow();
         });
+        Cycle("Opacity", Mathf.RoundToInt(Theme.Opacity * 100) + "%", () =>
+        {
+            float[] steps = { 1f, 0.85f, 0.7f, 0.55f, 0.4f };
+            var cur = SuitAiConfig.Opacity.Value;
+            SuitAiConfig.Opacity.Value = steps.FirstOrDefault(s => s < cur - 0.01f) is var n && n > 0 ? n : steps[0];
+            _settingsOpen = true; // the rebuild keeps this pane open
+        });
+        Note($"PIN in the header keeps this window on screen while you play. Hold {MouseControlKey()} and click it to use it; click outside it, or press Esc, to get game control back. {SuitAiConfig.Hotkey.Value} also gives it focus.");
         Note($"Custom colours: Palette = Custom and CustomPalette in BepInEx\\config\\{SuitAiMod.ModId}.cfg. Hotkey: {SuitAiConfig.Hotkey.Value}.");
 
         void Section(string title)
@@ -1082,8 +1208,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         {
             var row = Ui.Rect("Row", _settingsContent);
             Ui.Row(row, 8 * k, new RectOffset(0, 0, (int)(3 * k), (int)(3 * k)), TextAnchor.MiddleLeft, false);
-            float h = ChipH + 6 * k + (note != null ? GameStyle.SmallSize * 1.1f : 0f);
-            Ui.Layout(row, minH: h, prefH: h);
+            // Height follows the label: a note that wraps to several lines used to spill over the row above.
+            Ui.Layout(row, minH: ChipH + 6 * k);
             var text = note == null ? label : $"{label}\n<size=80%><color={Theme.Hex(Theme.Dim)}>{note}</color></size>";
             var t = Ui.Text(row, text, GameStyle.SmallSize * 0.95f, Theme.Text, TextAlignmentOptions.MidlineLeft, true, "Label");
             Ui.Layout(t, flexW: 1);

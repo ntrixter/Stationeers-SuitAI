@@ -13,7 +13,7 @@ public sealed class SuitAiMod : ModBehaviour
 {
     public const string ModId = "com.local.suitai";
     public const string DisplayName = "Suit AI";
-    public const string Version = "0.8.1";
+    public const string Version = "0.8.2";
 
     public override void OnLoaded(ContentHandler contentHandler)
     {
@@ -70,6 +70,8 @@ public static class SuitAiConfig
     public static ConfigEntry<string> DefaultEffort;
     public static ConfigEntry<string> WriteApproval;
     public static ConfigEntry<float> UiScale;
+    public static ConfigEntry<float> Opacity;
+    public static ConfigEntry<bool> Pinned;
     public static ConfigEntry<bool> ShowSteps;
     public static ConfigEntry<string> FontName;
     public static ConfigEntry<string> AllowedSteamIds;
@@ -124,6 +126,11 @@ public static class SuitAiConfig
                 new AcceptableValueList<string>("Ask", "Auto")));
         UiScale = File.Bind("Appearance", "UiScale", 1f,
             new ConfigDescription("Panel scale.", new AcceptableValueRange<float>(0.6f, 1.6f)));
+        Opacity = File.Bind("Appearance", "Opacity", 1f,
+            new ConfigDescription("How solid the panel's background is. 1 = solid; lower lets the game show through. Text stays solid.",
+                new AcceptableValueRange<float>(0.25f, 1f)));
+        Pinned = File.Bind("Appearance", "Pinned", false,
+            "PIN in the panel header. On = the panel stays on screen while you walk and play. Hold the game's Mouse Control key (Left Alt by default) and click it to use it; click outside it or press Esc to get game control back. The hotkey also gives it focus.");
         ShowSteps = File.Bind("Appearance", "ShowSteps", true, "Show the line of tool steps under each reply in the chat.");
         Palette = File.Bind("Appearance", "Palette", "P1",
             new ConfigDescription("Panel colours: P1 Teal visor, P2 Ice blue, P3 Green phosphor, P4 Amber phosphor, P5 Graphite + orange, P6 Violet ops, or Custom (uses CustomPalette).",
