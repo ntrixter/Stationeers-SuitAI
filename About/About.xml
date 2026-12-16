@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.8.2</Version>
+  <Version>0.8.3</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
@@ -65,19 +65,10 @@ Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity,
 Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
-[h3]Version 0.8.2[/h3]
+[h3]Version 0.8.3[/h3]
 [list]
-[*]PIN in the panel header: the window stays on screen while you walk, look and work. Hold Left Alt (the game's Mouse Control key) and click the window to use it; click outside it or press Esc to get game control back. F6 also gives it focus.
-[*]Opacity in the panel settings (100% to 40%): the window background lets the game show through. Text stays solid.
-[*]Smaller panel sizes: 0.6x and 0.7x.
-[*]Fixed the header status running under the session name when joined to a host (HOST PC). The header no longer repeats MY PC or HOST PC, which the mode button already shows.
-[*]Fixed settings with long notes (Share notes) overlapping the heading above them.
-[/list]
-
-[h3]Version 0.8.1[/h3]
-[list]
-[*]Fixed "Blocked by Suit AI" when reading some Stationpedia pages (such as index.md) on Windows Server hosts with Data Deduplication. Deduplicated and cloud placeholder files are no longer mistaken for links; symlinks and junctions are still refused.
-[*]HOST PC players: clearer instructions for the AI, listing exactly which tools and folders it may use, so it stops trying shell, git or paths outside its folders.
+[*]Fixed the session list not updating after deleting or renaming a session while using the host's Claude (HOST PC). It used to update only after reopening the panel or deleting another session.
+[*]Subscript and superscript digits (O₂, CO₂, N₂O, m³) no longer show as boxes. The game font has no glyphs for them, so they show as CO2 and m^3.
 [/list]
   </ChangeLog>
 

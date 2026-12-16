@@ -64,6 +64,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private Ui.Btn _pinBtn;
     private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _writesBtn, _sendBtn, _modeBtn, _playersBtn, _icBtn, _gearBtn;
     private int _playersVersion = -1;
+    private string _sessionsKey = "";
     private ScrollRect _chatScroll, _listScroll;
     private RectTransform _chatContent, _listContent, _chatBox;
     private RectTransform _settingsPane, _settingsContent;
@@ -193,6 +194,9 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         });
         if (_accessVersion != SuitAiAccess.Version) RebuildAccess();
         if (_popup == Popup.Players && _playersVersion != SuitAiAccess.Version) _listDirty = true;
+        // Through the host, delete and rename take effect when the host's reply arrives, after the list was rebuilt.
+        // Rebuild when the list changes; not while a name is being typed, which a rebuild would reset.
+        if (_open && _popup == Popup.Sessions && _renaming == null && SessionsKey() != _sessionsKey) _listDirty = true;
         if (!_open) return;
         Guard("pin", UpdatePin);
 
@@ -1633,6 +1637,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         }
 
         Heading("SESSIONS");
+        _sessionsKey = SessionsKey();
         foreach (var s in _ai.Sessions.ToList())
         {
             var session = s;
@@ -1689,6 +1694,13 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             t.characterSpacing = 6f;
             Ui.Layout(t, minH: GameStyle.SmallSize * 2f, prefH: GameStyle.SmallSize * 2f);
         }
+    }
+
+    private string SessionsKey()
+    {
+        var sb = new System.Text.StringBuilder(_ai.Active?.Id);
+        foreach (var s in _ai.Sessions) sb.Append('|').Append(s.Id).Append('/').Append(s.Name).Append('/').Append(s.Model).Append('/').Append(s.LastUsed.Ticks);
+        return sb.ToString();
     }
 
     // ---------- players (host) ----------
