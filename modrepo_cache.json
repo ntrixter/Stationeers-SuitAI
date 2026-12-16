@@ -44,6 +44,21 @@
         "url": "https://github.com/ntrixter/Stationeers-SuitAI/releases/download/v0.8.0/SuitAI-0.8.0.zip",
         "version": "0.8.0"
     },
+    "sha256:8160079cf1b9d9dfc8c03652f28d51a324aa34601271ab24993861b56fde1b0c": {
+        "author": "ntrixter",
+        "branch": [],
+        "depends_on": [
+            "3783225282"
+        ],
+        "digest": "sha256:8160079cf1b9d9dfc8c03652f28d51a324aa34601271ab24993861b56fde1b0c",
+        "id": "com.local.suitai",
+        "name": "Suit AI",
+        "tag": [
+            "StationeersLaunchPad"
+        ],
+        "url": "https://github.com/ntrixter/Stationeers-SuitAI/releases/download/v0.8.3/SuitAI-0.8.3.zip",
+        "version": "0.8.3"
+    },
     "sha256:8bdf07dbe5e35ab3769dbeb5892c2a00167acc3d8f148e5d1f978596c93cdda3": {
         "author": "ntrixter",
         "branch": [],
