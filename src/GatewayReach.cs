@@ -242,6 +242,9 @@ internal sealed class GatewayPipe : IDisposable
         }
     }
 
+    /// <summary>Off the main thread: runs f on the main thread (<see cref="Pump"/>) and waits. Fallback on an exception.</summary>
+    public static string RunOnMain(Func<string> f, string fallback) => OnMain(f, fallback);
+
     // Runs f on the main thread and waits for it. On an exception the fallback is returned.
     private static string OnMain(Func<string> f, string fallback)
     {

@@ -19,6 +19,11 @@ It covers single player, listen hosts, joining players and Windows dedicated ser
   - click outside it or press Esc to get game control back;
   - F6 also gives it focus so you can type straight away. Close it with the X or F6 while it has focus.
   - While pinned and not in use, the panel ignores clicks, so the crosshair can't hit it by accident.
+- **STORM** checks for storms without Claude (no usage). It reads a Weather Station that is On and powered, on the
+  data network of a StationMCP Gateway you can reach (same rules as the Suit AI: `Gateways.MaxDistance`, or a passive
+  Logic Transmitter link). The chip shows NO STORM, STORM m:ss (incoming) or IN STORM. `General.StormHotkey` (empty by
+  default) does the same with the panel closed. The storm watch (settings, on by default) checks every minute and shows
+  a notice when a storm is incoming, starts and ends. A Weather Station indoors reads no storm.
 - **IC** opens the IC view beside the chat. **WRITES: ASK / AUTO** sets whether changes wait for Approve.
 - All settings are also in the mod settings at the main menu, or `BepInEx\config\com.local.suitai.cfg`
   (`Appearance.UiScale`, `Appearance.Opacity`, `Appearance.Pinned`, ...).

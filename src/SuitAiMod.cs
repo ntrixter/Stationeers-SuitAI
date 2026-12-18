@@ -13,7 +13,7 @@ public sealed class SuitAiMod : ModBehaviour
 {
     public const string ModId = "com.local.suitai";
     public const string DisplayName = "Suit AI";
-    public const string Version = "0.8.3";
+    public const string Version = "0.8.4";
 
     public override void OnLoaded(ContentHandler contentHandler)
     {
@@ -88,6 +88,8 @@ public static class SuitAiConfig
     public static ConfigEntry<float> SoundVolume;
     public static ConfigEntry<bool> Toasts;
     public static ConfigEntry<float> ToastSeconds;
+    public static ConfigEntry<bool> StormWatch;
+    public static ConfigEntry<KeyboardShortcut> StormHotkey;
     public static ConfigEntry<float> IcWidth;
 
     public static string DataDir { get; private set; }
@@ -143,6 +145,10 @@ public static class SuitAiConfig
         Toasts = File.Bind("Alerts", "Toasts", true, "Show short one-line notices at the top of the screen while the panel is closed.");
         ToastSeconds = File.Bind("Alerts", "ToastSeconds", 6f,
             new ConfigDescription("How long reply notices stay on screen. Approvals and access requests stay until handled.", new AcceptableValueRange<float>(2f, 30f)));
+        StormWatch = File.Bind("Alerts", "StormWatch", true,
+            "Check the Weather Station every minute without Claude and show a notice when a storm is incoming, starts and ends. Same rules as the Suit AI: the station must be on the network of a StationMCP Gateway in your reach.");
+        StormHotkey = File.Bind("General", "StormHotkey", KeyboardShortcut.Empty,
+            "Checks for storms without Claude and shows the answer as a notice. Empty = no hotkey (the STORM button in the panel still works).");
         IcWidth = File.Bind("Appearance", "IcWidth", 0f,
             "Width of the IC view in the panel. Set by dragging the line between the chat and the IC view. 0 = default.");
         FontName = File.Bind("Appearance", "FontName", "",

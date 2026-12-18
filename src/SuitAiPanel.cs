@@ -62,7 +62,9 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     }
     private Meter _five, _seven, _context;
     private Ui.Btn _pinBtn;
-    private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _writesBtn, _sendBtn, _modeBtn, _playersBtn, _icBtn, _gearBtn;
+    private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _writesBtn, _sendBtn, _modeBtn, _playersBtn, _icBtn, _gearBtn, _stormBtn;
+    private string _stormLine; // answer to a STORM press, shown in the status line for a while
+    private float _stormLineUntil;
     private int _playersVersion = -1;
     private string _sessionsKey = "";
     private ScrollRect _chatScroll, _listScroll;
@@ -168,6 +170,11 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         bool pressed;
         try { pressed = HotkeyDown(SuitAiConfig.Hotkey.Value); }
         catch { pressed = false; }
+        bool stormPressed;
+        try { stormPressed = HotkeyDown(SuitAiConfig.StormHotkey.Value) && CanOpen(); }
+        catch { stormPressed = false; }
+        if (stormPressed) StormCheck.Start(true);
+
         if (pressed)
         {
             // Pinned in the background: the hotkey gives the panel focus, so the player can type straight away.
@@ -184,6 +191,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         }
 
         if (!_built) { _wasBusy = _ai.Busy; return; }
+        Guard("storm", UpdateStorm);
         Guard("alerts", UpdateAlerts);
         _wasBusy = _ai.Busy;
         Guard("ic view", () =>
@@ -572,6 +580,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
         _modelBtn = Chip(bar, "", () => SetPopup(_popup == Popup.Models ? Popup.None : Popup.Models), Ui.Tone.Normal, "Model");
         _effortBtn = Chip(bar, "", () => SetPopup(_popup == Popup.Effort ? Popup.None : Popup.Effort), Ui.Tone.Normal, "Effort");
+        _stormBtn = Chip(bar, "STORM", () => StormCheck.Start(true), Ui.Tone.Normal, "Storm");
+        _stormBtn.FitWidth(10 * k);
         _icBtn = Chip(bar, "IC", () => SetIc(!_icOpen), Ui.Tone.Normal, "IC");
         _icBtn.FitWidth(12 * k, 52 * k);
         _writesBtn = Chip(bar, "WRITES: ASK", () => _ai.AutoApprove = !_ai.AutoApprove, Ui.Tone.Normal, "Writes");
@@ -932,6 +942,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         var banner = HeaderBanner(_ai == _local && _remote != null ? _remote.RelayBanner : _ai.Banner);
         var status = _ai.PendingApprovals > 0 ? "APPROVAL" : _ai.Status.ToUpperInvariant();
         var statusText = banner == null ? status : $"{status}  <color={Theme.Hex(Theme.Warn)}>{Ui.Escape(banner)}</color>";
+        if (_stormLine != null && Time.unscaledTime < _stormLineUntil) statusText = _stormLine.ToUpperInvariant();
         if (_status.text != statusText)
         {
             // The label was a fixed 110 wide, so a banner after the status (HOST PC, LINKING TO HOST) ran on under the
@@ -978,6 +989,11 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         if (_effortBtn.Label.text != effortText) { _effortBtn.SetText(effortText); _effortBtn.FitWidth(10 * _k); }
         _effortBtn.SetTone(_popup == Popup.Effort ? Ui.Tone.Selected : Ui.Tone.Normal);
         _effortBtn.SetInteractable(!_ai.Busy);
+
+        var stormText = StormCheck.Chip();
+        if (_stormBtn.Label.text != stormText) { _stormBtn.SetText(stormText); _stormBtn.FitWidth(10 * _k); }
+        var storm = StormCheck.Last?.Kind;
+        _stormBtn.SetTone(storm == StormCheck.Kind.InStorm ? Ui.Tone.Danger : storm == StormCheck.Kind.Incoming ? Ui.Tone.Warn : Ui.Tone.Normal);
 
         _icBtn.SetText(_icView.TabCount > 0 ? $"IC <color={Theme.Hex(Theme.Dim)}>{_icView.TabCount}</color>" : "IC");
         _icBtn.FitWidth(12 * _k, 52 * _k);
@@ -1071,6 +1087,52 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _toasts.Update();
     }
 
+    // Storm check without Claude (StormCheck): the STORM button, the storm hotkey and the storm watch.
+    private void UpdateStorm()
+    {
+        if (InGame()) StormCheck.Watch(SuitAiConfig.StormWatch.Value);
+        var r = StormCheck.Last;
+        if (!StormCheck.Pump(out var prev))
+        {
+            // Count an incoming storm down in its notice.
+            if (r != null && r.Kind == StormCheck.Kind.Incoming && _toasts.Has("storm"))
+                _toasts.Show("storm", Ui.Escape(StormCheck.Line(r)), Theme.Warn, 0);
+            if (_stormLine != null && r != null && r.Kind == StormCheck.Kind.Incoming && Time.unscaledTime < _stormLineUntil)
+                _stormLine = StormCheck.Line(r);
+            return;
+        }
+        r = StormCheck.Last;
+        bool manual = StormCheck.ManualDone;
+        StormCheck.ClearManual();
+        var line = Ui.Escape(StormCheck.Line(r));
+        var was = prev?.Kind;
+        bool changed = was != r.Kind;
+        if (manual)
+        {
+            _stormLine = StormCheck.Line(r);
+            _stormLineUntil = Time.unscaledTime + 10f;
+        }
+        switch (r.Kind)
+        {
+            case StormCheck.Kind.Incoming:
+                if (manual || changed) _toasts.Show("storm", line, Theme.Warn, 0);
+                if (changed && !manual) AlertSound.Play(AlertSound.Kind.Attention);
+                break;
+            case StormCheck.Kind.InStorm:
+                if (manual || changed) _toasts.Show("storm", line, Theme.Danger, manual ? SuitAiConfig.ToastSeconds.Value : 30f);
+                if (changed && !manual) AlertSound.Play(AlertSound.Kind.Attention);
+                break;
+            case StormCheck.Kind.None:
+                if (was == StormCheck.Kind.Incoming || was == StormCheck.Kind.InStorm) _toasts.Show("storm", "Storm over  ·  " + Ui.Escape(r.Station), Theme.Accent, SuitAiConfig.ToastSeconds.Value);
+                else if (manual) _toasts.Show("storm", line, Theme.Accent, SuitAiConfig.ToastSeconds.Value);
+                break;
+            default: // the watch stays quiet when it cannot read a station; a press says why
+                if (manual) _toasts.Show("storm", line, Theme.Dim, SuitAiConfig.ToastSeconds.Value);
+                else if (was == StormCheck.Kind.Incoming) _toasts.Remove("storm");
+                break;
+        }
+    }
+
     private static string FirstWord(string s)
     {
         if (string.IsNullOrEmpty(s)) return "a change";
@@ -1132,6 +1194,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             AlertSound.Play(AlertSound.Kind.Reply);
         });
         Toggle("Notices at top of screen", SuitAiConfig.Toasts.Value, v => SuitAiConfig.Toasts.Value = v);
+        Toggle("Storm watch (no Claude)", SuitAiConfig.StormWatch.Value, v => SuitAiConfig.StormWatch.Value = v);
         Cycle("Notice time", Mathf.RoundToInt(SuitAiConfig.ToastSeconds.Value) + " s", () =>
         {
             float[] steps = { 4f, 6f, 10f, 15f };
