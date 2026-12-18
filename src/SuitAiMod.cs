@@ -13,7 +13,7 @@ public sealed class SuitAiMod : ModBehaviour
 {
     public const string ModId = "com.local.suitai";
     public const string DisplayName = "Suit AI";
-    public const string Version = "0.8.4";
+    public const string Version = "0.9.0";
 
     public override void OnLoaded(ContentHandler contentHandler)
     {

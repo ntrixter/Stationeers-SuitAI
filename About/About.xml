@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.8.4</Version>
+  <Version>0.9.0</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
@@ -22,6 +22,7 @@ Runs on [b]Claude Code[/b] (Claude models) or [b]Google Antigravity[/b] (Gemini 
 [*]Replies with tables and coloured text. Select text with the mouse and copy it with Ctrl+C.
 [*]IC view beside the chat: the IC code the AI reads or changes, live, with the running line, errors and what changed.
 [*]With the panel closed, a reply or approval shows as a short notice at the top of the screen, with a sound.
+[*]Voice readback (Settings, VOICE): replies and storm alerts read aloud, offline on the CPU (Kokoro voice, about 333 MB one-time download). Nothing is sent online.
 [*]Storm check without the AI (no usage): the STORM button reads a powered Weather Station on a StationMCP Gateway in your reach. A storm watch warns you when a storm is coming, starts and ends.
 [*]Game tools through StationMCP: list devices on a data network, read and write logic values, read and write IC10 code and chip memory.
 [*]Chips outside IC Housings: Laptop, Advanced Tablet, AIMeE, Survival Belt and devices such as Filtration or Air Conditioners.
@@ -66,12 +67,13 @@ Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity,
 Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
-[h3]Version 0.8.4[/h3]
+[h3]Version 0.9.0[/h3]
 [list]
-[*]New: storm check without the AI, so it uses none of your Claude or Antigravity usage. The STORM button in the panel header shows NO STORM, STORM m:ss (counting down to an incoming storm) or IN STORM.
-[*]New: storm watch (Settings, Alerts, on by default). It checks every minute and shows a notice with a sound when a storm is coming, when it starts and when it ends.
-[*]New: StormHotkey setting (empty by default) to check without opening the panel.
-[*]Same rules as the AI: the Weather Station must be on and powered, on the data network of a StationMCP Gateway in your reach (Gateways MaxDistance, or a passive Logic Transmitter link).
+[*]New: voice readback (Settings, VOICE). Reads AI replies aloud offline on the CPU with the Kokoro voice. Nothing downloads until you press Download Voice Pack (about 333 MB, once, checksum checked).
+[*]Each reply has a SPEAK button while voice is on and installed. It shows dots while the voice loads and STOP while it plays.
+[*]New: storm alerts read aloud (Read storm alerts, on by default with voice). An alert waits until the current speech ends.
+[*]Speech cleanup for game text: units, numbers, Mk II names, tables and game words such as Autolathe or Electrolyzer. Long IDs are skipped.
+[*]Settings: voice speed, volume and read length (whole reply by default).
 [/list]
   </ChangeLog>
 
