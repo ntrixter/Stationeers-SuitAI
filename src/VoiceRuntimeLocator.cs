@@ -8,28 +8,25 @@ using System.Threading;
 namespace SuitAI;
 
 /// <summary>
-/// Resolves SuitAI voice profile assets (in mod's Voice\ folder) and the native sherpa-onnx Pocket TTS
+/// Resolves SuitAI voice profile assets (in mod's Voice\ folder) and the native sherpa-onnx Kokoro
 /// runtime (%LOCALAPPDATA%\SuitAI\Voice\), plus optional one-click background installation.
 /// </summary>
 internal static class VoiceRuntimeLocator
 {
-    public const string ModelDirName = "sherpa-onnx-pocket-tts-int8-2026-01-26";
+    public const string ModelDirName = "kokoro-multi-lang-v1_0";
     private const string LibUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib.tar.bz2";
-    private const string ModelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2";
+    private const string ModelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2";
 
     // SHA-256 of the release assets (GitHub asset digests). A download that does not match is deleted and not extracted.
     private const string LibSha256 = "895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050";
-    private const string ModelSha256 = "f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293";
+    private const string ModelSha256 = "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4";
 
     private static readonly string[] RequiredModelFiles =
     {
-        "lm_flow.int8.onnx",
-        "lm_main.int8.onnx",
-        "encoder.onnx",
-        "decoder.int8.onnx",
-        "text_conditioner.onnx",
-        "vocab.json",
-        "token_scores.json",
+        "model.onnx",
+        "voices.bin",
+        "tokens.txt",
+        "lexicon-us-en.txt",
     };
 
     public static string DefaultRuntimeRoot =>
@@ -62,7 +59,7 @@ internal static class VoiceRuntimeLocator
         {
             if (!File.Exists(Path.Combine(modelDir, f)))
             {
-                missingReason = "Missing Pocket TTS model file: " + f;
+                missingReason = "Missing Kokoro model file: " + f;
                 return false;
             }
         }
@@ -104,20 +101,20 @@ internal static class VoiceRuntimeLocator
                     CopyNamedFile(libExtract, "sherpa-onnx-c-api.dll", Path.Combine(libDir, "sherpa-onnx-c-api.dll"));
                 }
 
-                if (!File.Exists(Path.Combine(modelDir, "lm_main.int8.onnx")))
+                if (!File.Exists(Path.Combine(modelDir, "model.onnx")))
                 {
-                    onProgress?.Invoke("Downloading Pocket TTS voice model (~94 MB)...");
+                    onProgress?.Invoke("Downloading Kokoro voice model (~333 MB)...");
                     string modelArchive = Path.Combine(tempDir, "model.tar.bz2");
                     DownloadFile(http, ModelUrl, modelArchive, ModelSha256);
 
-                    onProgress?.Invoke("Extracting Pocket TTS voice model...");
+                    onProgress?.Invoke("Extracting Kokoro voice model...");
                     string modelExtract = Path.Combine(tempDir, "model_extract");
                     Directory.CreateDirectory(modelExtract);
                     RunTarExtract(modelArchive, modelExtract);
 
                     string extractedModelDir = Path.Combine(modelExtract, ModelDirName);
-                    if (!File.Exists(Path.Combine(extractedModelDir, "lm_main.int8.onnx")))
-                        throw new InvalidOperationException("Extracted Pocket TTS archive is missing lm_main.int8.onnx.");
+                    if (!File.Exists(Path.Combine(extractedModelDir, "model.onnx")))
+                        throw new InvalidOperationException("Extracted Kokoro archive is missing model.onnx.");
 
                     if (Directory.Exists(modelDir)) Directory.Delete(modelDir, true);
                     Directory.Move(extractedModelDir, modelDir);
@@ -128,7 +125,11 @@ internal static class VoiceRuntimeLocator
             }
             catch (Exception e)
             {
-                onDone?.Invoke(false, e.Message);
+                // HttpClient's own message ("An error occurred while sending the request") hides the cause.
+                string detail = e.Message;
+                for (var inner = e.InnerException; inner != null; inner = inner.InnerException)
+                    detail += " -> " + inner.Message;
+                onDone?.Invoke(false, detail);
             }
             finally
             {
@@ -145,12 +146,23 @@ internal static class VoiceRuntimeLocator
 
     private static void DownloadFile(HttpClient http, string url, string destPath, string expectedSha256)
     {
-        using (var resp = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
+        // Up to 3 tries: one dropped connection should not fail a 333 MB download.
+        for (int attempt = 1; ; attempt++)
         {
-            resp.EnsureSuccessStatusCode();
-            using var src = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
-            using var dst = File.Create(destPath);
-            src.CopyTo(dst);
+            try
+            {
+                using var resp = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+                resp.EnsureSuccessStatusCode();
+                using var src = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
+                using var dst = File.Create(destPath);
+                src.CopyTo(dst);
+                break;
+            }
+            catch (Exception e) when (attempt < 3 && !(e is InvalidDataException))
+            {
+                Log.Warn($"Voice download try {attempt} failed: {e.GetBaseException().Message}. Retrying.");
+                Thread.Sleep(2000 * attempt);
+            }
         }
 
         string actual;

@@ -97,6 +97,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private readonly Dictionary<ChatEntry, EntryView> _views = new Dictionary<ChatEntry, EntryView>();
     private SessionInfo _viewSession;
     private ChatEntry _speakingEntry;
+    private Ui.Btn _speakLabelBtn;
 
     // ---------- lifecycle ----------
 
@@ -198,6 +199,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Guard("storm", UpdateStorm);
         Guard("alerts", UpdateAlerts);
         Guard("voice auto", UpdateVoice);
+        Guard("voice button", UpdateSpeakButton);
         _wasBusy = _ai.Busy;
         Guard("ic view", () =>
         {
@@ -746,7 +748,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
         _sendBtn = Ui.Button(row, "SEND", () =>
         {
-            if (_ai.Busy) _ai.Interrupt();
+            if (_ai.Busy) { _ai.Interrupt(); SuitVoice.Stop(); }
             else SendInput();
         }, Ui.Tone.Accent, GameStyle.SmallSize, name: "Send");
         _sendBtn.Layout.preferredWidth = 110 * k;
@@ -1097,15 +1099,59 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         if (!SuitAiConfig.Voice.Value) return;
         if (!_wasBusy || _ai.Busy) return;
         if (SuitAiConfig.VoiceOnlyWhenClosed.Value && HasFocus) return;
-        var last = _ai.Active?.Log?.LastOrDefault(e => e.Kind == EntryKind.Assistant);
-        if (last != null && !string.IsNullOrWhiteSpace(last.Text))
+        // Only a reply that finished this turn: nothing when the turn was stopped or failed (a System or Error
+        // line after the reply) or produced no new reply (the last Assistant entry is older than the last User one).
+        var log = _ai.Active?.Log;
+        if (log == null) return;
+        int lastUser = log.FindLastIndex(e => e.Kind == EntryKind.User);
+        int lastReply = log.FindLastIndex(e => e.Kind == EntryKind.Assistant);
+        if (lastReply < 0 || lastReply < lastUser) return;
+        for (int i = lastReply + 1; i < log.Count; i++)
+            if ((log[i].Kind == EntryKind.System || log[i].Kind == EntryKind.Error) && !string.IsNullOrEmpty(log[i].Text)) return;
+        var last = log[lastReply];
+        if (!string.IsNullOrWhiteSpace(last.Text))
         {
             _speakingEntry = last;
             SuitVoice.Speak(last.Text);
         }
     }
 
+    // The SPEAK button of the reply being read: cycling dots while the voice is prepared, STOP while it plays.
+    private void UpdateSpeakButton()
+    {
+        // SPEAK only shows when voice readback is on and the voice pack is installed.
+        bool avail = SuitVoice.Available;
+        foreach (var view in _views.Values)
+            if (view.Speak != null && view.Speak.Button.gameObject.activeSelf != avail) view.Speak.Button.gameObject.SetActive(avail);
+
+        Ui.Btn btn = null;
+        if (_speakingEntry != null && SuitVoice.IsSpeaking && !SuitVoice.SpeakingAlert && _views.TryGetValue(_speakingEntry, out var v)) btn = v.Speak;
+        if (_speakLabelBtn != null && _speakLabelBtn != btn && _speakLabelBtn.Label) _speakLabelBtn.SetText("SPEAK");
+        _speakLabelBtn = btn;
+        if (btn == null || !btn.Label) return;
+        if (SuitVoice.IsPreparing)
+        {
+            int dots = 1 + (int)(Time.unscaledTime * 3f) % 3;
+            btn.SetText("SPEAK" + new string('.', dots).PadRight(3, '\u00A0'));
+        }
+        else btn.SetText("STOP");
+    }
+
     // Storm check without Claude (StormCheck): the STORM button, the storm hotkey and the storm watch.
+    // Storm alerts are read aloud when voice readback and ReadAlerts are on, after any reply being read.
+    private void SpeakAlert(string text)
+    {
+        if (!SuitAiConfig.VoiceAlerts.Value || !SuitVoice.Available) return;
+        SuitVoice.SpeakWhenFree(text);
+    }
+
+    // Whole minutes only: "about 3 minutes", "less than a minute".
+    private static string SpokenTime(float seconds)
+    {
+        int m = Mathf.RoundToInt(Mathf.Max(0f, seconds) / 60f);
+        return seconds < 60f ? "less than a minute" : m == 1 ? "about 1 minute" : "about " + m + " minutes";
+    }
+
     private void UpdateStorm()
     {
         if (InGame()) StormCheck.Watch(SuitAiConfig.StormWatch.Value);
@@ -1135,14 +1181,16 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             case StormCheck.Kind.Incoming:
                 if (manual || changed) _toasts.Show("storm", line, Theme.Warn, 0);
                 if (changed && !manual) AlertSound.Play(AlertSound.Kind.Attention);
+                if (manual || changed) SpeakAlert("Storm incoming in " + SpokenTime(r.StartsAt - Time.time) + ".");
                 break;
             case StormCheck.Kind.InStorm:
                 if (manual || changed) _toasts.Show("storm", line, Theme.Danger, manual ? SuitAiConfig.ToastSeconds.Value : 30f);
                 if (changed && !manual) AlertSound.Play(AlertSound.Kind.Attention);
+                if (manual || changed) SpeakAlert("Storm now.");
                 break;
             case StormCheck.Kind.None:
-                if (was == StormCheck.Kind.Incoming || was == StormCheck.Kind.InStorm) _toasts.Show("storm", "Storm over  ·  " + Ui.Escape(r.Station), Theme.Accent, SuitAiConfig.ToastSeconds.Value);
-                else if (manual) _toasts.Show("storm", line, Theme.Accent, SuitAiConfig.ToastSeconds.Value);
+                if (was == StormCheck.Kind.Incoming || was == StormCheck.Kind.InStorm) { _toasts.Show("storm", "Storm over  ·  " + Ui.Escape(r.Station), Theme.Accent, SuitAiConfig.ToastSeconds.Value); SpeakAlert("Storm over."); }
+                else if (manual) { _toasts.Show("storm", line, Theme.Accent, SuitAiConfig.ToastSeconds.Value); SpeakAlert("No storm warning."); }
                 break;
             default: // the watch stays quiet when it cannot read a station; a press says why
                 if (manual) _toasts.Show("storm", line, Theme.Dim, SuitAiConfig.ToastSeconds.Value);
@@ -1221,8 +1269,10 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         });
 
         Section("VOICE");
-        Toggle("Voice readback", SuitAiConfig.Voice.Value, v => { SuitAiConfig.Voice.Value = v; if (!v) SuitVoice.Stop(); },
-            "Reads AI replies aloud in-process on CPU via sherpa-onnx Pocket TTS.");
+        Toggle("Voice readback", SuitAiConfig.Voice.Value, v => { SuitAiConfig.Voice.Value = v; SuitVoice.RefreshAvailable(); if (!v) SuitVoice.Stop(); },
+            "Reads AI replies aloud in-process on CPU via sherpa-onnx Kokoro.");
+        Toggle("Read storm alerts", SuitAiConfig.VoiceAlerts.Value, v => SuitAiConfig.VoiceAlerts.Value = v,
+            "Reads storm alerts aloud when voice readback is on.");
         Toggle("Only when panel is closed", SuitAiConfig.VoiceOnlyWhenClosed.Value, v => SuitAiConfig.VoiceOnlyWhenClosed.Value = v);
         Cycle("Voice volume", Mathf.RoundToInt(SuitAiConfig.VoiceVolume.Value * 100) + "%", () =>
         {
@@ -1232,12 +1282,19 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         });
         Cycle("Voice speed", SuitAiConfig.VoiceSpeed.Value.ToString("0.##", CultureInfo.InvariantCulture) + "x", () =>
         {
-            float[] steps = { 1f, 1.15f, 1.3f, 1.45f };
+            float[] steps = { 0.9f, 1f, 1.1f, 1.2f, 1.35f };
             var cur = SuitAiConfig.VoiceSpeed.Value;
             SuitAiConfig.VoiceSpeed.Value = steps.FirstOrDefault(s => s > cur + 0.01f) is var n && n > 0 ? n : steps[0];
         });
+        Cycle("Read length", SuitAiConfig.VoiceMaxChars.Value <= 0 ? "Whole reply" : SuitAiConfig.VoiceMaxChars.Value + " chars", () =>
+        {
+            int[] steps = { 0, 600, 1200, 2400 };
+            int cur = SuitAiConfig.VoiceMaxChars.Value;
+            int idx = Array.IndexOf(steps, cur);
+            SuitAiConfig.VoiceMaxChars.Value = steps[(idx + 1) % steps.Length];
+        });
         VoiceControlsRow();
-        Note("Voice status: " + SuitVoice.StatusSummary() + "  ·  Profile: Voice\\skippy_reference.wav.");
+        Note("Voice status: " + SuitVoice.StatusSummary() + "  ·  Voice: Kokoro am_puck.");
 
         Section("SUIT");
         Toggle("Suit edit", SuitAiConfig.SuitEdit.Value, v => SuitAiConfig.SuitEdit.Value = v,
@@ -1640,8 +1697,9 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
                         SuitVoice.Speak(entry.Text);
                     }
                 }, Ui.Tone.Ghost, GameStyle.SmallSize * 0.8f, TextAlignmentOptions.Center, "Speak");
-                v.Speak.FitWidth(8 * k, 42 * k);
+                v.Speak.FitWidth(8 * k, 58 * k); // room for "SPEAK..." so the bar does not shift while loading
                 v.Speak.Layout.minHeight = v.Speak.Layout.preferredHeight = h;
+                v.Speak.Button.gameObject.SetActive(SuitVoice.Available);
                 v.Copy = Ui.IconButton(bar, Sprites.Copy, () => Copy(entry, view.Copy), h, Ui.Tone.Ghost, "Copy");
                 v.Root = box.gameObject;
                 break;

@@ -8,7 +8,7 @@ using System.Text;
 namespace SuitAI;
 
 /// <summary>
-/// Minimal P/Invoke wrapper around sherpa-onnx-c-api.dll (v2.0.4) for Pocket TTS offline CPU synthesis.
+/// Minimal P/Invoke wrapper around sherpa-onnx-c-api.dll (v2.0.4) for Kokoro offline CPU synthesis.
 /// Native DLLs are loaded explicitly from %LOCALAPPDATA%\SuitAI\Voice\lib\ so LaunchPad never scans them.
 /// </summary>
 internal sealed class SherpaPocketEngine : IDisposable
@@ -216,7 +216,7 @@ internal sealed class SherpaPocketEngine : IDisposable
 
     public int SampleRate { get; }
 
-    public SherpaPocketEngine(string libDir, string modelDir, int numThreads = 4)
+    public SherpaPocketEngine(string libDir, string modelDir, IList<string> lexicons, int numThreads = 4)
     {
         EnsureNativeLibrariesLoaded(libDir);
 
@@ -228,16 +228,14 @@ internal sealed class SherpaPocketEngine : IDisposable
                 NumThreads = Math.Max(1, numThreads),
                 Debug = 0,
                 Provider = arena.Alloc("cpu"),
-                Pocket = new SherpaOnnxOfflineTtsPocketModelConfig
+                Kokoro = new SherpaOnnxOfflineTtsKokoroModelConfig
                 {
-                    LmFlow = arena.Alloc(Path.Combine(modelDir, "lm_flow.int8.onnx")),
-                    LmMain = arena.Alloc(Path.Combine(modelDir, "lm_main.int8.onnx")),
-                    Encoder = arena.Alloc(Path.Combine(modelDir, "encoder.onnx")),
-                    Decoder = arena.Alloc(Path.Combine(modelDir, "decoder.int8.onnx")),
-                    TextConditioner = arena.Alloc(Path.Combine(modelDir, "text_conditioner.onnx")),
-                    VocabJson = arena.Alloc(Path.Combine(modelDir, "vocab.json")),
-                    TokenScoresJson = arena.Alloc(Path.Combine(modelDir, "token_scores.json")),
-                    VoiceEmbeddingCacheCapacity = 50,
+                    Model = arena.Alloc(Path.Combine(modelDir, "model.onnx")),
+                    Voices = arena.Alloc(Path.Combine(modelDir, "voices.bin")),
+                    Tokens = arena.Alloc(Path.Combine(modelDir, "tokens.txt")),
+                    LengthScale = 1.0f,
+                    // Earlier lexicon files win: game words first, then the stock US English list.
+                    Lexicon = arena.Alloc(string.Join(",", lexicons)),
                 }
             },
             RuleFsts = IntPtr.Zero,
@@ -248,7 +246,7 @@ internal sealed class SherpaPocketEngine : IDisposable
 
         _ttsHandle = SherpaOnnxCreateOfflineTts(ref config);
         if (_ttsHandle == IntPtr.Zero)
-            throw new InvalidOperationException("SherpaOnnxCreateOfflineTts returned null. Check Pocket TTS model paths.");
+            throw new InvalidOperationException("SherpaOnnxCreateOfflineTts returned null. Check Kokoro model paths.");
 
         SampleRate = SherpaOnnxOfflineTtsSampleRate(_ttsHandle);
     }
@@ -278,20 +276,10 @@ internal sealed class SherpaPocketEngine : IDisposable
         }
     }
 
-    public float[] Generate(
-        string text,
-        float[] referenceAudio,
-        int referenceSampleRate,
-        float speed,
-        int numSteps,
-        float temperature,
-        int seed,
-        out int outputSampleRate)
+    public float[] Generate(string text, int speakerId, float speed, out int outputSampleRate)
     {
         if (string.IsNullOrWhiteSpace(text))
             throw new ArgumentException("Input text cannot be empty.", nameof(text));
-        if (referenceAudio == null || referenceAudio.Length == 0)
-            throw new ArgumentException("Reference audio cannot be empty.", nameof(referenceAudio));
 
         lock (_synthLock)
         {
@@ -300,14 +288,6 @@ internal sealed class SherpaPocketEngine : IDisposable
 
             using var arena = new Utf8Arena();
             IntPtr textPtr = arena.Alloc(text);
-            string extraJson = string.Format(
-                CultureInfo.InvariantCulture,
-                "{{\"temperature\": {0:0.00}, \"seed\": {1}, \"max_reference_audio_len\": 10.0}}",
-                Math.Max(0.10f, Math.Min(0.90f, temperature)),
-                seed);
-            IntPtr extraPtr = arena.Alloc(extraJson);
-
-            GCHandle refHandle = GCHandle.Alloc(referenceAudio, GCHandleType.Pinned);
             IntPtr audioPtr = IntPtr.Zero;
             try
             {
@@ -315,19 +295,7 @@ internal sealed class SherpaPocketEngine : IDisposable
                 {
                     SilenceScale = 0.2f,
                     Speed = Math.Max(0.50f, Math.Min(2.00f, speed)),
-                    Sid = 0,
-                    ReferenceAudio = refHandle.AddrOfPinnedObject(),
-                    ReferenceAudioLen = referenceAudio.Length,
-                    ReferenceSampleRate = referenceSampleRate,
-                    ReferenceText = IntPtr.Zero,
-                    NumSteps = Math.Max(1, Math.Min(20, numSteps)),
-                    Extra = extraPtr,
-                    PhonemeCodepoints = IntPtr.Zero,
-                    PhonemeCodepointsLens = IntPtr.Zero,
-                    PhonemeCodepointsNumSentences = 0,
-                    Tokens = IntPtr.Zero,
-                    TokensLens = IntPtr.Zero,
-                    TokensNumSentences = 0,
+                    Sid = Math.Max(0, speakerId),
                 };
 
                 audioPtr = SherpaOnnxOfflineTtsGenerateWithConfig(_ttsHandle, textPtr, ref genCfg, IntPtr.Zero, IntPtr.Zero);
@@ -336,7 +304,7 @@ internal sealed class SherpaPocketEngine : IDisposable
 
                 var audio = Marshal.PtrToStructure<SherpaOnnxGeneratedAudio>(audioPtr);
                 if (audio.Samples == IntPtr.Zero || audio.N <= 0)
-                    throw new InvalidOperationException("Pocket TTS generated zero audio samples.");
+                    throw new InvalidOperationException("Kokoro generated zero audio samples.");
 
                 float[] samples = new float[audio.N];
                 Marshal.Copy(audio.Samples, samples, 0, audio.N);
@@ -347,8 +315,6 @@ internal sealed class SherpaPocketEngine : IDisposable
             {
                 if (audioPtr != IntPtr.Zero)
                     SherpaOnnxDestroyOfflineTtsGeneratedAudio(audioPtr);
-                if (refHandle.IsAllocated)
-                    refHandle.Free();
             }
         }
     }

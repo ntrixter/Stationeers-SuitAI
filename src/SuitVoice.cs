@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using UnityEngine;
@@ -7,7 +9,7 @@ using UnityEngine;
 namespace SuitAI;
 
 /// <summary>
-/// Manages in-process CPU voice readback via sherpa-onnx Pocket TTS and plays synthesized speech
+/// Manages in-process CPU voice readback via sherpa-onnx Kokoro and plays synthesized speech
 /// on a dedicated Unity AudioSource without blocking the game's main thread.
 /// </summary>
 internal static class SuitVoice
@@ -59,10 +61,12 @@ internal static class SuitVoice
 
     private static SherpaPocketEngine _engine;
     private static string _loadedModelDir;
-    private static float[] _refAudio;
-    private static int _refSampleRate;
-    private static string _loadedRefPath;
+    private static VoiceLexicon _lexicon;
+    private static string _loadedProfilePath;
     private static VoiceProfile _profile;
+
+    // Clips ready to play, in order (main thread only).
+    private static readonly Queue<ReadyClip> PlayQueue = new Queue<ReadyClip>();
 
     private static AudioSource _source;
     private static AudioClip _currentClip;
@@ -72,7 +76,14 @@ internal static class SuitVoice
     private static bool _errorLogged;
 
     public static bool IsInstalling => _isInstalling;
-    public static bool IsSpeaking => _isSynthesizing || (_source != null && _source.isPlaying);
+    /// <summary>Speech is wanted but no audio has started yet (job waiting or first block synthesizing).</summary>
+    public static bool IsPreparing =>
+        (_pendingJob.HasValue || _isSynthesizing || PlayQueue.Count > 0) && !(_source != null && _source.isPlaying);
+
+    /// <summary>Audio is playing (more blocks may still be on the way).</summary>
+    public static bool IsPlaying => _source != null && _source.isPlaying;
+
+    public static bool IsSpeaking => _isSynthesizing || PlayQueue.Count > 0 || (_source != null && _source.isPlaying);
 
     public static string StatusSummary()
     {
@@ -84,13 +95,31 @@ internal static class SuitVoice
             return "Runtime not installed (" + missing + ")";
 
         string profileDir = VoiceRuntimeLocator.ResolveProfileDir(SuitAiConfig.VoiceProfileDir?.Value);
-        if (!File.Exists(Path.Combine(profileDir, "skippy_reference.wav")))
-            return "Missing Voice\\skippy_reference.wav";
-
         if (_isSynthesizing) return "Synthesizing...";
         if (_source != null && _source.isPlaying) return "Speaking...";
-        return _engine != null ? "Ready (Pocket TTS loaded)" : "Ready (loads on first speech)";
+        return _engine != null ? "Ready (Kokoro loaded)" : "Ready (loads on first speech)";
     }
+
+    private static bool _available;
+    private static float _nextAvailableCheck;
+
+    /// <summary>Voice readback is on and the voice pack is installed (file check at most every 2 s; main thread).</summary>
+    public static bool Available
+    {
+        get
+        {
+            if (Time.unscaledTime >= _nextAvailableCheck)
+            {
+                _nextAvailableCheck = Time.unscaledTime + 2f;
+                string root = VoiceRuntimeLocator.ResolveRuntimeRoot(SuitAiConfig.VoiceRuntimeDir?.Value);
+                _available = SuitAiConfig.Voice.Value && !_isInstalling && VoiceRuntimeLocator.IsRuntimeInstalled(root, out _, out _, out _);
+            }
+            return _available;
+        }
+    }
+
+    /// <summary>Re-check Available on the next read (after the setting changes or an install ends).</summary>
+    public static void RefreshAvailable() => _nextAvailableCheck = 0f;
 
     public static void Speak(string rawText, bool interrupt = true)
     {
@@ -109,22 +138,12 @@ internal static class SuitVoice
         }
 
         string profileDir = VoiceRuntimeLocator.ResolveProfileDir(SuitAiConfig.VoiceProfileDir?.Value);
-        if (!File.Exists(Path.Combine(profileDir, "skippy_reference.wav")))
-        {
-            _statusOverride = "Missing skippy_reference.wav";
-            if (!_errorLogged)
-            {
-                _errorLogged = true;
-                Log.Warn("SuitAI Voice skipped: missing " + Path.Combine(profileDir, "skippy_reference.wav"));
-            }
-            return;
-        }
 
         _statusOverride = null;
         EnsureWorkerRunning();
 
         long gen = Interlocked.Increment(ref _generation);
-        if (interrupt) StopPlaybackOnly();
+        if (interrupt) { PlayQueue.Clear(); StopPlaybackOnly(); }
 
         lock (QueueLock)
         {
@@ -132,23 +151,39 @@ internal static class SuitVoice
                 gen,
                 rawText,
                 Mathf.Clamp(SuitAiConfig.VoiceSpeed.Value, 0.75f, 1.60f),
-                Mathf.Clamp(SuitAiConfig.VoiceMaxChars.Value, 100, 2000),
+                SuitAiConfig.VoiceMaxChars.Value <= 0 ? 0 : Mathf.Clamp(SuitAiConfig.VoiceMaxChars.Value, 100, 20000),
                 runtimeRoot,
                 profileDir);
         }
+        Log.Info($"Voice: reply {gen} queued ({rawText.Length} chars).");
         Wake.Set();
     }
 
     public static void Test()
     {
-        Speak("Please, hold your applause. Suit A I voice readback is online and ready to supervise your questionable engineering decisions, monkey.", true);
+        Speak("Voice check. Suit AI voice readback is online. Storm alerts and replies will be read aloud.", true);
     }
+
+    private static string _queuedAlert;
+
+    /// <summary>Speaks an alert now, or after the current speech ends so a reply is not cut off (main thread).</summary>
+    public static void SpeakWhenFree(string text)
+    {
+        if (IsSpeaking || _pendingJob.HasValue) _queuedAlert = text; // a newer alert replaces an older one
+        else { Speak(text); _alertGeneration = Interlocked.Read(ref _generation); }
+    }
+
+    private static long _alertGeneration = -1;
+
+    /// <summary>The current speech is an alert, not a reply.</summary>
+    public static bool SpeakingAlert => Interlocked.Read(ref _generation) == _alertGeneration;
 
     public static void Stop()
     {
         Interlocked.Increment(ref _generation);
         lock (QueueLock) { _pendingJob = null; }
         while (ReadyQueue.TryDequeue(out _)) { }
+        PlayQueue.Clear();
         StopPlaybackOnly();
     }
 
@@ -167,6 +202,7 @@ internal static class SuitVoice
             (ok, msg) =>
             {
                 _isInstalling = false;
+                RefreshAvailable();
                 _statusOverride = ok ? null : "Install failed: " + msg;
                 if (!ok) Log.Error("Voice pack install failed: " + msg);
                 else Log.Info("SuitAI Voice pack installed to " + runtimeRoot);
@@ -176,10 +212,26 @@ internal static class SuitVoice
 
     public static void Pump()
     {
+        if (_queuedAlert != null && !IsSpeaking && !_pendingJob.HasValue)
+        {
+            string alert = _queuedAlert;
+            _queuedAlert = null;
+            Speak(alert);
+            _alertGeneration = Interlocked.Read(ref _generation);
+        }
+
+        long current = Interlocked.Read(ref _generation);
         while (ReadyQueue.TryDequeue(out var ready))
         {
-            if (ready.Generation != Interlocked.Read(ref _generation)) continue;
-            PlayOnUnity(ready.Samples, ready.SampleRate, ready.UnityPitch);
+            if (ready.Generation == current) PlayQueue.Enqueue(ready);
+        }
+        while (PlayQueue.Count > 0 && PlayQueue.Peek().Generation != current) PlayQueue.Dequeue();
+
+        // Next block once the previous one has finished.
+        if (PlayQueue.Count > 0 && (_source == null || !_source.isPlaying))
+        {
+            var next = PlayQueue.Dequeue();
+            PlayOnUnity(next.Samples, next.SampleRate, next.UnityPitch);
         }
 
         if (_source != null && _source.isPlaying)
@@ -202,6 +254,7 @@ internal static class SuitVoice
         try { _engine?.Dispose(); } catch { }
         _engine = null;
         _loadedModelDir = null;
+        _lexicon = null;
 
         StopPlaybackOnly();
         if (_source != null)
@@ -218,7 +271,7 @@ internal static class SuitVoice
         _worker = new Thread(WorkerLoop)
         {
             IsBackground = true,
-            Name = "SuitAI-PocketTTS"
+            Name = "SuitAI-VoiceTTS"
         };
         _worker.Start();
     }
@@ -260,50 +313,67 @@ internal static class SuitVoice
                 return;
             }
 
-            if (_engine == null || !string.Equals(_loadedModelDir, modelDir, StringComparison.OrdinalIgnoreCase))
+            string profilePath = Path.Combine(job.ProfileDir, "voice_profile.json");
+            if (_profile == null || !string.Equals(_loadedProfilePath, profilePath, StringComparison.OrdinalIgnoreCase))
             {
-                _engine?.Dispose();
-                _engine = new SherpaPocketEngine(libDir, modelDir, 4);
-                _loadedModelDir = modelDir;
-            }
-
-            string refWavPath = Path.Combine(job.ProfileDir, "skippy_reference.wav");
-            string profilePath = Path.Combine(job.ProfileDir, "skippy_voice_profile.json");
-            if (_refAudio == null || !string.Equals(_loadedRefPath, refWavPath, StringComparison.OrdinalIgnoreCase))
-            {
-                _refAudio = VoiceProfile.ReadMonoPcm16Wav(refWavPath, out _refSampleRate);
                 _profile = VoiceProfile.LoadOrDefault(profilePath);
-                _loadedRefPath = refWavPath;
+                _loadedProfilePath = profilePath;
             }
             var profile = _profile ?? new VoiceProfile();
 
-            string speechText = VoiceTextCleaner.PrepareForSpeech(
+            if (_engine == null || !string.Equals(_loadedModelDir, modelDir, StringComparison.OrdinalIgnoreCase))
+            {
+                _engine?.Dispose();
+                _engine = null;
+                _lexicon = new VoiceLexicon(job.ProfileDir, job.RuntimeDir, modelDir);
+                _engine = new SherpaPocketEngine(libDir, modelDir, _lexicon.Files, 4);
+                _loadedModelDir = modelDir;
+            }
+
+            var blocks = VoiceTextCleaner.PrepareBlocks(
                 job.Text,
                 profile.StationeersCleanup,
-                profile.KeepConsistentVoice,
-                job.MaxChars);
-            if (string.IsNullOrEmpty(speechText)) return;
-            if (job.Generation != Interlocked.Read(ref _generation)) return;
+                false,
+                job.MaxChars,
+                100,
+                160);
+            if (blocks.Count == 0) return;
 
-            float pitchFactor = (float)Math.Pow(2.0, profile.PitchSemitones / 12.0);
-            float pocketSpeed = Math.Max(0.50f, Math.Min(2.00f, job.Speed / pitchFactor));
+            // Unknown words are resolved for the whole reply up front, so any lexicon reload (about 2 s) happens
+            // before the first audio instead of as a gap mid-reply.
+            bool lexiconAdded = false;
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                blocks[i] = _lexicon.Prepare(blocks[i], out bool added);
+                lexiconAdded |= added;
+            }
+            if (lexiconAdded)
+            {
+                _engine.Dispose();
+                _engine = null;
+                _engine = new SherpaPocketEngine(libDir, modelDir, _lexicon.Files, 4);
+            }
 
-            float[] raw = _engine.Generate(
-                speechText,
-                _refAudio,
-                _refSampleRate,
-                pocketSpeed,
-                profile.NumSteps,
-                profile.Temperature,
-                profile.Seed,
-                out int sampleRate);
+            var sw = Stopwatch.StartNew();
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                if (job.Generation != Interlocked.Read(ref _generation)) { Log.Info($"Voice: reply {job.Generation} replaced after {i}/{blocks.Count} blocks."); return; }
 
-            if (job.Generation != Interlocked.Read(ref _generation)) return;
+                float[] raw = _engine.Generate(blocks[i], profile.SpeakerId, job.Speed, out int sampleRate);
 
-            float[] processed = VoiceDsp.Process(raw, sampleRate, profile.Dsp);
-            if (job.Generation != Interlocked.Read(ref _generation)) return;
+                // Guard against runaway output: about 2.2 words/s is normal.
+                int maxSamples = (int)(sampleRate * (2.0 + 0.75 * VoiceTextCleaner.WordCount(blocks[i])));
+                if (raw.Length > maxSamples)
+                {
+                    Log.Warn($"Voice: block {i + 1} ran long ({raw.Length / sampleRate} s), cut to {maxSamples / sampleRate} s.");
+                    Array.Resize(ref raw, maxSamples);
+                }
 
-            ReadyQueue.Enqueue(new ReadyClip(job.Generation, processed, sampleRate, pitchFactor));
+                float[] processed = VoiceDsp.Process(raw, sampleRate, profile.Dsp);
+                ReadyQueue.Enqueue(new ReadyClip(job.Generation, processed, sampleRate, 1f));
+                if (i == 0) Log.Info($"Voice: reply {job.Generation}, {blocks.Count} blocks, first audio after {sw.ElapsedMilliseconds} ms.");
+            }
+            Log.Info($"Voice: reply {job.Generation} synthesized in {sw.ElapsedMilliseconds} ms.");
             _statusOverride = null;
         }
         catch (Exception e)

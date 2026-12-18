@@ -1,0 +1,17 @@
+{
+  "profile_name": "suitai_voice",
+  "engine": "kokoro-multi-lang-v1_0",
+  "speaker_id": 18,
+  "speaker_name": "am_puck",
+  "stationeers_cleanup": true,
+  "dsp": {
+    "enabled": true,
+    "highpass_hz": 120.0,
+    "lowpass_hz": 9500.0,
+    "presence_db": 2.5,
+    "presence_hz": 2800.0,
+    "ai_shimmer": 0.0,
+    "compression": 0.26,
+    "gain_db": 0.0
+  }
+}

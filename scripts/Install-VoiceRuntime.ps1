@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-Installs the sherpa-onnx Pocket TTS native runtime and INT8 model files for SuitAI voice readback.
+Installs the sherpa-onnx native runtime and Kokoro model files for SuitAI voice readback.
 
 .DESCRIPTION
 Downloads and extracts:
   1. sherpa-onnx v2.0.4 Windows x64 shared DLLs (onnxruntime.dll, sherpa-onnx-c-api.dll) into %LOCALAPPDATA%\SuitAI\Voice\lib\
-  2. sherpa-onnx-pocket-tts-int8-2026-01-26 ONNX model files into %LOCALAPPDATA%\SuitAI\Voice\sherpa-onnx-pocket-tts-int8-2026-01-26\
+  2. kokoro-multi-lang-v1_0 ONNX model files into %LOCALAPPDATA%\SuitAI\Voice\kokoro-multi-lang-v1_0\
 
 Native DLLs are kept outside the Stationeers mod folder so LaunchPad does not try to load them as game plugins.
 #>
@@ -20,12 +20,12 @@ $LibVersion = "v2.0.4"
 $LibArchiveName = "sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib.tar.bz2"
 $LibUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/$LibVersion/$LibArchiveName"
 
-$ModelDirName = "sherpa-onnx-pocket-tts-int8-2026-01-26"
+$ModelDirName = "kokoro-multi-lang-v1_0"
 $ModelArchiveName = "$ModelDirName.tar.bz2"
 $ModelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$ModelArchiveName"
 
 $LibSha256 = "895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050"
-$ModelSha256 = "f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293"
+$ModelSha256 = "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4"
 $Tar = Join-Path $env:SystemRoot "System32\tar.exe"
 
 function Assert-Sha256([string]$Path, [string]$Expected) {
@@ -72,7 +72,7 @@ try {
         Write-Host "Native DLLs already installed in $LibDir"
     }
 
-    if (-not (Test-Path (Join-Path $ModelDir "lm_main.int8.onnx"))) {
+    if (-not (Test-Path (Join-Path $ModelDir "model.onnx"))) {
         $modelArchive = Join-Path $TempDir $ModelArchiveName
         Write-Host "Downloading $ModelUrl..."
         Invoke-WebRequest -Uri $ModelUrl -OutFile $modelArchive
@@ -83,15 +83,15 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Failed to extract $ModelArchiveName" }
 
         $extractedDir = Join-Path $modelExtract $ModelDirName
-        if (-not (Test-Path (Join-Path $extractedDir "lm_main.int8.onnx"))) {
-            throw "Extracted model directory missing lm_main.int8.onnx."
+        if (-not (Test-Path (Join-Path $extractedDir "model.onnx"))) {
+            throw "Extracted model directory missing model.onnx."
         }
         if (Test-Path $ModelDir) { Remove-Item -Recurse -Force $ModelDir }
         Move-Item -Path $extractedDir -Destination $ModelDir
-        Write-Host "Installed Pocket TTS model to $ModelDir"
+        Write-Host "Installed Kokoro model to $ModelDir"
     }
     else {
-        Write-Host "Pocket TTS model already installed in $ModelDir"
+        Write-Host "Kokoro model already installed in $ModelDir"
     }
 }
 finally {

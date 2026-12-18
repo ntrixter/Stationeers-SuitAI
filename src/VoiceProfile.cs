@@ -10,23 +10,8 @@ internal sealed class VoiceProfile
     [JsonProperty("profile_name")]
     public string ProfileName { get; set; } = "suitai_voice";
 
-    [JsonProperty("num_steps")]
-    public int NumSteps { get; set; } = 5;
-
-    [JsonProperty("speed")]
-    public float Speed { get; set; } = 1.45f;
-
-    [JsonProperty("pitch_semitones")]
-    public float PitchSemitones { get; set; } = 0.5f;
-
-    [JsonProperty("temperature")]
-    public float Temperature { get; set; } = 0.40f;
-
-    [JsonProperty("seed")]
-    public int Seed { get; set; } = 42;
-
-    [JsonProperty("keep_consistent_voice")]
-    public bool KeepConsistentVoice { get; set; } = true;
+    [JsonProperty("speaker_id")]
+    public int SpeakerId { get; set; } = 18;
 
     [JsonProperty("stationeers_cleanup")]
     public bool StationeersCleanup { get; set; } = true;
