@@ -39,18 +39,21 @@
 
   <ItemGroup>
     <None Include="About\**" />
+    <None Include="Voice\**" />
   </ItemGroup>
 
-  <!-- Install as a local LaunchPad mod: About\ plus the single plugin DLL. -->
+  <!-- Install as a local LaunchPad mod: About\, Voice\ profile assets, plus the single plugin DLL. -->
   <Target Name="InstallMod" AfterTargets="Build">
     <ItemGroup>
       <AboutFiles Include="About\**\*" />
+      <VoiceFiles Include="Voice\**\*" />
     </ItemGroup>
     <Copy SourceFiles="@(AboutFiles)" DestinationFolder="$(ModOutput)\About\%(RecursiveDir)" />
+    <Copy SourceFiles="@(VoiceFiles)" DestinationFolder="$(ModOutput)\Voice\%(RecursiveDir)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ModOutput)" />
   </Target>
 
-  <!-- Release builds also make the GitHub release asset: About\ and SuitAI.dll at the zip root. -->
+  <!-- Release builds also make the GitHub release asset: About\, Voice\ and SuitAI.dll at the zip root. -->
   <Target Name="PackMod" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
     <PropertyGroup>
       <PackDir>$(IntermediateOutputPath)pack\</PackDir>
@@ -58,9 +61,11 @@
     </PropertyGroup>
     <ItemGroup>
       <PackAbout Include="About\**\*" />
+      <PackVoice Include="Voice\**\*" />
     </ItemGroup>
     <RemoveDir Directories="$(PackDir)" />
     <Copy SourceFiles="@(PackAbout)" DestinationFolder="$(PackDir)About\%(RecursiveDir)" />
+    <Copy SourceFiles="@(PackVoice)" DestinationFolder="$(PackDir)Voice\%(RecursiveDir)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PackDir)" />
     <ZipDirectory SourceDirectory="$(PackDir)" DestinationFile="$(PackZip)" Overwrite="true" />
     <Message Importance="high" Text="Release zip: $(PackZip)" />

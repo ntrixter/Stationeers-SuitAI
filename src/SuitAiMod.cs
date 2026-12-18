@@ -91,6 +91,13 @@ public static class SuitAiConfig
     public static ConfigEntry<bool> StormWatch;
     public static ConfigEntry<KeyboardShortcut> StormHotkey;
     public static ConfigEntry<float> IcWidth;
+    public static ConfigEntry<bool> Voice;
+    public static ConfigEntry<bool> VoiceOnlyWhenClosed;
+    public static ConfigEntry<float> VoiceVolume;
+    public static ConfigEntry<float> VoiceSpeed;
+    public static ConfigEntry<int> VoiceMaxChars;
+    public static ConfigEntry<string> VoiceRuntimeDir;
+    public static ConfigEntry<string> VoiceProfileDir;
 
     public static string DataDir { get; private set; }
 
@@ -149,6 +156,20 @@ public static class SuitAiConfig
             "Check the Weather Station every minute without Claude and show a notice when a storm is incoming, starts and ends. Same rules as the Suit AI: the station must be on the network of a StationMCP Gateway in your reach.");
         StormHotkey = File.Bind("General", "StormHotkey", KeyboardShortcut.Empty,
             "Checks for storms without Claude and shows the answer as a notice. Empty = no hotkey (the STORM button in the panel still works).");
+        Voice = File.Bind("Voice", "Enabled", true,
+            "Read completed AI replies aloud on the CPU via sherpa-onnx Pocket TTS.");
+        VoiceOnlyWhenClosed = File.Bind("Voice", "OnlyWhenClosed", false,
+            "Only auto-read replies when the SuitAI panel is closed or unfocused. Manual SPEAK buttons always work.");
+        VoiceVolume = File.Bind("Voice", "Volume", 0.85f,
+            new ConfigDescription("Voice readback volume.", new AcceptableValueRange<float>(0f, 1f)));
+        VoiceSpeed = File.Bind("Voice", "Speed", 1.45f,
+            new ConfigDescription("Voice readback speaking speed.", new AcceptableValueRange<float>(0.75f, 1.60f)));
+        VoiceMaxChars = File.Bind("Voice", "MaxChars", 600,
+            new ConfigDescription("Maximum cleaned characters to read aloud per reply.", new AcceptableValueRange<int>(100, 2000)));
+        VoiceRuntimeDir = File.Bind("Voice", "RuntimeDir", "",
+            "Folder containing sherpa-onnx Pocket TTS native DLLs (lib\\) and model files. Empty = %LOCALAPPDATA%\\SuitAI\\Voice.");
+        VoiceProfileDir = File.Bind("Voice", "ProfileDir", "",
+            "Folder containing skippy_reference.wav and skippy_voice_profile.json. Empty = Voice\\ next to SuitAI.dll.");
         IcWidth = File.Bind("Appearance", "IcWidth", 0f,
             "Width of the IC view in the panel. Set by dragging the line between the chat and the IC view. 0 = default.");
         FontName = File.Bind("Appearance", "FontName", "",

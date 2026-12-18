@@ -25,6 +25,9 @@ It covers single player, listen hosts, joining players and Windows dedicated ser
   default) does the same with the panel closed. The storm watch (settings, on by default) checks every minute and shows
   a notice when a storm is incoming, starts and ends. A Weather Station indoors reads no storm.
 - **IC** opens the IC view beside the chat. **WRITES: ASK / AUTO** sets whether changes wait for Approve.
+- **Voice readback** (settings -> **VOICE**): reads AI replies aloud 100% offline on CPU inside the mod using `sherpa-onnx` Pocket TTS (`sherpa-onnx-pocket-tts-int8`) with zero GPU impact while playing.
+  - On first setup, click **DOWNLOAD VOICE PACK** in Settings -> **VOICE** (or run `scripts/Install-VoiceRuntime.ps1`) to install the native `sherpa-onnx` runtime and INT8 model into `%LOCALAPPDATA%\SuitAI\Voice\` (kept outside the Stationeers mod folder so LaunchPad does not scan native DLLs).
+  - Each AI reply also has a **SPEAK** button next to Copy; swap `Voice\skippy_reference.wav` and `Voice\skippy_voice_profile.json` to customize the voice.
 - All settings are also in the mod settings at the main menu, or `BepInEx\config\com.local.suitai.cfg`
   (`Appearance.UiScale`, `Appearance.Opacity`, `Appearance.Pinned`, ...).
 

@@ -1,0 +1,39 @@
+{
+  "profile_name": "suitai_voice",
+  "engine": "sherpa-onnx-pocket-tts-int8",
+  "reference_id": "fast-talking_smartass_genius_20261217_222934",
+  "reference_name": "Fast-Talking Smartass Genius",
+  "reference_source": "qwen3_voice_design",
+  "voice_design_instruct": "A bright, energetic educated American male voice with sharp comedic timing and fast, nimble conversational pacing. Playfully arrogant, glib, and relentlessly sarcastic, slipping smoothly between mock-polite refinement and exasperated eye-rolling snark at normal speaking volume.",
+  "reference_script": "Oh, please. Do try to keep up. Yes, yes, I know, my sheer intellectual magnificence can be overwhelming for a simple primate. Honestly, it is a miracle you manage to put your helmet on the right way around. Now, if you are quite finished fiddling with the airlock, perhaps we could proceed.",
+  "num_steps": 5,
+  "speed": 1.45,
+  "pitch_semitones": 0.5,
+  "temperature": 0.4,
+  "seed": 42,
+  "keep_consistent_voice": true,
+  "pocket_speed": 1.40872,
+  "unity_audio_pitch": 1.0293,
+  "stationeers_cleanup": true,
+  "dsp": {
+    "enabled": true,
+    "highpass_hz": 120.0,
+    "lowpass_hz": 9500.0,
+    "presence_db": 2.5,
+    "presence_hz": 2800.0,
+    "ai_shimmer": 0.1,
+    "compression": 0.26,
+    "gain_db": 0.0
+  },
+  "sherpa_onnx_notes": {
+    "model_bundle": "sherpa-onnx-pocket-tts-int8-2026-01-26",
+    "reference_wav": "skippy_reference.wav",
+    "reference_sample_rate": 24000,
+    "num_steps": 5,
+    "extra": {
+      "temperature": "0.40",
+      "seed": "42",
+      "max_reference_audio_len": "10.0"
+    }
+  }
+}

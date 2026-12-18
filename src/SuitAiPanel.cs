@@ -86,6 +86,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         public TextMeshProUGUI Text;
         public GameObject Buttons;
         public Ui.Btn Copy;
+        public Ui.Btn Speak;
         public int Version = -1;
         // A run of tool steps: one collapsed line, expandable.
         public Ui.Btn StepsHeader;
@@ -95,6 +96,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     }
     private readonly Dictionary<ChatEntry, EntryView> _views = new Dictionary<ChatEntry, EntryView>();
     private SessionInfo _viewSession;
+    private ChatEntry _speakingEntry;
 
     // ---------- lifecycle ----------
 
@@ -118,6 +120,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
     private void DisposeAll()
     {
+        SuitVoice.Shutdown();
         _local?.Dispose();
         _remote?.Dispose();
         SuitAiHost.Shutdown();
@@ -160,6 +163,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Guard("host relay", SuitAiHost.Update);
         Guard("remote", () => _remote?.Update());
         Guard("update", () => _local.Update());
+        Guard("voice", SuitVoice.Pump);
         Guard("suit tools", SuitMcp.Pump);
         Guard("gateway pipes", GatewayPipe.Pump);
 
@@ -193,6 +197,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         if (!_built) { _wasBusy = _ai.Busy; return; }
         Guard("storm", UpdateStorm);
         Guard("alerts", UpdateAlerts);
+        Guard("voice auto", UpdateVoice);
         _wasBusy = _ai.Busy;
         Guard("ic view", () =>
         {
@@ -1087,6 +1092,19 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _toasts.Update();
     }
 
+    private void UpdateVoice()
+    {
+        if (!SuitAiConfig.Voice.Value) return;
+        if (!_wasBusy || _ai.Busy) return;
+        if (SuitAiConfig.VoiceOnlyWhenClosed.Value && HasFocus) return;
+        var last = _ai.Active?.Log?.LastOrDefault(e => e.Kind == EntryKind.Assistant);
+        if (last != null && !string.IsNullOrWhiteSpace(last.Text))
+        {
+            _speakingEntry = last;
+            SuitVoice.Speak(last.Text);
+        }
+    }
+
     // Storm check without Claude (StormCheck): the STORM button, the storm hotkey and the storm watch.
     private void UpdateStorm()
     {
@@ -1201,6 +1219,25 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             var cur = SuitAiConfig.ToastSeconds.Value;
             SuitAiConfig.ToastSeconds.Value = steps.FirstOrDefault(s => s > cur + 0.01f) is var n && n > 0 ? n : steps[0];
         });
+
+        Section("VOICE");
+        Toggle("Voice readback", SuitAiConfig.Voice.Value, v => { SuitAiConfig.Voice.Value = v; if (!v) SuitVoice.Stop(); },
+            "Reads AI replies aloud in-process on CPU via sherpa-onnx Pocket TTS.");
+        Toggle("Only when panel is closed", SuitAiConfig.VoiceOnlyWhenClosed.Value, v => SuitAiConfig.VoiceOnlyWhenClosed.Value = v);
+        Cycle("Voice volume", Mathf.RoundToInt(SuitAiConfig.VoiceVolume.Value * 100) + "%", () =>
+        {
+            float[] steps = { 0.25f, 0.5f, 0.7f, 0.85f, 1f };
+            var cur = SuitAiConfig.VoiceVolume.Value;
+            SuitAiConfig.VoiceVolume.Value = steps.FirstOrDefault(s => s > cur + 0.01f) is var n && n > 0 ? n : steps[0];
+        });
+        Cycle("Voice speed", SuitAiConfig.VoiceSpeed.Value.ToString("0.##", CultureInfo.InvariantCulture) + "x", () =>
+        {
+            float[] steps = { 1f, 1.15f, 1.3f, 1.45f };
+            var cur = SuitAiConfig.VoiceSpeed.Value;
+            SuitAiConfig.VoiceSpeed.Value = steps.FirstOrDefault(s => s > cur + 0.01f) is var n && n > 0 ? n : steps[0];
+        });
+        VoiceControlsRow();
+        Note("Voice status: " + SuitVoice.StatusSummary() + "  ·  Profile: Voice\\skippy_reference.wav.");
 
         Section("SUIT");
         Toggle("Suit edit", SuitAiConfig.SuitEdit.Value, v => SuitAiConfig.SuitEdit.Value = v,
@@ -1337,6 +1374,22 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         {
             var t = Ui.Text(_settingsContent, text, GameStyle.SmallSize * 0.8f, Theme.Dim, TextAlignmentOptions.TopLeft, true, "Note");
             Ui.Layout(t, minH: GameStyle.SmallSize * 3f);
+        }
+
+        void VoiceControlsRow()
+        {
+            var row = Row("Voice playback & runtime", null);
+            string runtimeRoot = VoiceRuntimeLocator.ResolveRuntimeRoot(SuitAiConfig.VoiceRuntimeDir.Value);
+            bool installed = VoiceRuntimeLocator.IsRuntimeInstalled(runtimeRoot, out _, out _, out _);
+            if (!installed && !SuitVoice.IsInstalling)
+            {
+                var dl = Chip(row, "DOWNLOAD VOICE PACK", () => SuitVoice.StartInstall(() => _settingsDirty = true), Ui.Tone.Accent, "DownloadVoice");
+                dl.FitWidth(10 * k, 130 * k);
+            }
+            var test = Chip(row, "TEST VOICE", () => SuitVoice.Test(), Ui.Tone.Normal, "TestVoice");
+            test.FitWidth(10 * k, 86 * k);
+            var stop = Chip(row, "STOP", () => SuitVoice.Stop(), Ui.Tone.Danger, "StopVoice");
+            stop.FitWidth(10 * k, 56 * k);
         }
     }
 
@@ -1567,13 +1620,28 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
                 v.Text.lineSpacing = 4f;
                 v.Text.gameObject.AddComponent<SelectableText>();
                 var bar = Ui.Rect("CopyBar", box);
-                Ui.Row(bar, 0, null, TextAnchor.MiddleRight, false);
+                Ui.Row(bar, 6 * k, null, TextAnchor.MiddleRight, false);
                 float h = GameStyle.SmallSize * 1.5f;
                 Ui.Layout(bar, minH: h, prefH: h);
                 var flex = Ui.Rect("Flex", bar);
                 Ui.Layout(flex, flexW: 1);
                 var entry = e;
                 EntryView view = v;
+                v.Speak = Ui.Button(bar, "SPEAK", () =>
+                {
+                    if (SuitVoice.IsSpeaking && _speakingEntry == entry)
+                    {
+                        _speakingEntry = null;
+                        SuitVoice.Stop();
+                    }
+                    else
+                    {
+                        _speakingEntry = entry;
+                        SuitVoice.Speak(entry.Text);
+                    }
+                }, Ui.Tone.Ghost, GameStyle.SmallSize * 0.8f, TextAlignmentOptions.Center, "Speak");
+                v.Speak.FitWidth(8 * k, 42 * k);
+                v.Speak.Layout.minHeight = v.Speak.Layout.preferredHeight = h;
                 v.Copy = Ui.IconButton(bar, Sprites.Copy, () => Copy(entry, view.Copy), h, Ui.Tone.Ghost, "Copy");
                 v.Root = box.gameObject;
                 break;
