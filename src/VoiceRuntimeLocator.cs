@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Threading;
 
 namespace SuitAI;
@@ -15,6 +16,10 @@ internal static class VoiceRuntimeLocator
     public const string ModelDirName = "sherpa-onnx-pocket-tts-int8-2026-01-26";
     private const string LibUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib.tar.bz2";
     private const string ModelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2";
+
+    // SHA-256 of the release assets (GitHub asset digests). A download that does not match is deleted and not extracted.
+    private const string LibSha256 = "895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050";
+    private const string ModelSha256 = "f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293";
 
     private static readonly string[] RequiredModelFiles =
     {
@@ -88,7 +93,7 @@ internal static class VoiceRuntimeLocator
                 {
                     onProgress?.Invoke("Downloading sherpa-onnx native runtime (~8 MB)...");
                     string libArchive = Path.Combine(tempDir, "lib.tar.bz2");
-                    DownloadFile(http, LibUrl, libArchive);
+                    DownloadFile(http, LibUrl, libArchive, LibSha256);
 
                     onProgress?.Invoke("Extracting native runtime DLLs...");
                     string libExtract = Path.Combine(tempDir, "lib_extract");
@@ -103,7 +108,7 @@ internal static class VoiceRuntimeLocator
                 {
                     onProgress?.Invoke("Downloading Pocket TTS voice model (~94 MB)...");
                     string modelArchive = Path.Combine(tempDir, "model.tar.bz2");
-                    DownloadFile(http, ModelUrl, modelArchive);
+                    DownloadFile(http, ModelUrl, modelArchive, ModelSha256);
 
                     onProgress?.Invoke("Extracting Pocket TTS voice model...");
                     string modelExtract = Path.Combine(tempDir, "model_extract");
@@ -138,20 +143,33 @@ internal static class VoiceRuntimeLocator
         thread.Start();
     }
 
-    private static void DownloadFile(HttpClient http, string url, string destPath)
+    private static void DownloadFile(HttpClient http, string url, string destPath, string expectedSha256)
     {
-        using var resp = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
-        resp.EnsureSuccessStatusCode();
-        using var src = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
-        using var dst = File.Create(destPath);
-        src.CopyTo(dst);
+        using (var resp = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
+        {
+            resp.EnsureSuccessStatusCode();
+            using var src = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
+            using var dst = File.Create(destPath);
+            src.CopyTo(dst);
+        }
+
+        string actual;
+        using (var sha = SHA256.Create())
+        using (var fs = File.OpenRead(destPath))
+            actual = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+        if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            try { File.Delete(destPath); } catch { }
+            throw new InvalidDataException($"Checksum mismatch for {Path.GetFileName(url)} (got {actual}). Download not used.");
+        }
     }
 
     private static void RunTarExtract(string archivePath, string destDir)
     {
         var psi = new ProcessStartInfo
         {
-            FileName = "tar",
+            // Full path: a bare "tar" would search the game folder and the working directory first.
+            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe"),
             Arguments = $"-xjf \"{archivePath}\" -C \"{destDir}\"",
             CreateNoWindow = true,
             UseShellExecute = false,

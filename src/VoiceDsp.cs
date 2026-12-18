@@ -1,18 +1,27 @@
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using Newtonsoft.Json;
 
 namespace SuitAI;
 
 internal sealed class VoiceDspSettings
 {
+    [JsonProperty("enabled")]
     public bool Enabled { get; set; } = true;
+    [JsonProperty("highpass_hz")]
     public float HighpassHz { get; set; } = 120f;
+    [JsonProperty("lowpass_hz")]
     public float LowpassHz { get; set; } = 9500f;
+    [JsonProperty("presence_db")]
     public float PresenceDb { get; set; } = 2.5f;
+    [JsonProperty("presence_hz")]
     public float PresenceHz { get; set; } = 2800f;
+    [JsonProperty("ai_shimmer")]
     public float AiShimmer { get; set; } = 0.10f;
+    [JsonProperty("compression")]
     public float Compression { get; set; } = 0.26f;
+    [JsonProperty("gain_db")]
     public float GainDb { get; set; } = 0f;
 }
 

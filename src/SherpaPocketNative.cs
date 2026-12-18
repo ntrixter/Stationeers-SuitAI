@@ -18,9 +18,6 @@ internal sealed class SherpaPocketEngine : IDisposable
     [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern IntPtr LoadLibraryExW(string lpLibFileName, IntPtr hFile, uint dwFlags);
 
-    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool SetDllDirectoryW(string lpPathName);
-
     [DllImport("sherpa-onnx-c-api", CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr SherpaOnnxCreateOfflineTts(ref SherpaOnnxOfflineTtsConfig config);
 
@@ -267,7 +264,8 @@ internal sealed class SherpaPocketEngine : IDisposable
             if (!File.Exists(ortPath) || !File.Exists(apiPath))
                 throw new FileNotFoundException($"Missing native sherpa-onnx DLLs in '{libDir}'.");
 
-            SetDllDirectoryW(libDir);
+            // Full paths with LOAD_WITH_ALTERED_SEARCH_PATH find dependencies in libDir without
+            // changing the DLL search path for the whole game process.
             IntPtr hOrt = LoadLibraryExW(ortPath, IntPtr.Zero, LoadWithAlteredSearchPath);
             if (hOrt == IntPtr.Zero)
                 throw new DllNotFoundException($"Failed to load onnxruntime.dll (Win32 error {Marshal.GetLastWin32Error()}).");

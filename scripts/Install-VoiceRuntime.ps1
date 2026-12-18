@@ -24,6 +24,18 @@ $ModelDirName = "sherpa-onnx-pocket-tts-int8-2026-01-26"
 $ModelArchiveName = "$ModelDirName.tar.bz2"
 $ModelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$ModelArchiveName"
 
+$LibSha256 = "895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050"
+$ModelSha256 = "f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293"
+$Tar = Join-Path $env:SystemRoot "System32\tar.exe"
+
+function Assert-Sha256([string]$Path, [string]$Expected) {
+    $actual = (Get-FileHash -Algorithm SHA256 -Path $Path).Hash.ToLowerInvariant()
+    if ($actual -ne $Expected) {
+        Remove-Item -Force $Path
+        throw "Checksum mismatch for $(Split-Path -Leaf $Path) (got $actual). Download not used."
+    }
+}
+
 $LibDir = Join-Path $RuntimeDir "lib"
 $ModelDir = Join-Path $RuntimeDir $ModelDirName
 $TempDir = Join-Path $RuntimeDir "_tmp_install"
@@ -41,9 +53,10 @@ try {
         $libArchive = Join-Path $TempDir $LibArchiveName
         Write-Host "Downloading $LibUrl..."
         Invoke-WebRequest -Uri $LibUrl -OutFile $libArchive
+        Assert-Sha256 $libArchive $LibSha256
         $libExtract = Join-Path $TempDir "lib_extract"
         New-Item -ItemType Directory -Force -Path $libExtract | Out-Null
-        tar -xjf $libArchive -C $libExtract
+        & $Tar -xjf $libArchive -C $libExtract
         if ($LASTEXITCODE -ne 0) { throw "Failed to extract $LibArchiveName" }
 
         $dlls = Get-ChildItem -Path $libExtract -Recurse -Filter "*.dll" | Where-Object {
@@ -63,9 +76,10 @@ try {
         $modelArchive = Join-Path $TempDir $ModelArchiveName
         Write-Host "Downloading $ModelUrl..."
         Invoke-WebRequest -Uri $ModelUrl -OutFile $modelArchive
+        Assert-Sha256 $modelArchive $ModelSha256
         $modelExtract = Join-Path $TempDir "model_extract"
         New-Item -ItemType Directory -Force -Path $modelExtract | Out-Null
-        tar -xjf $modelArchive -C $modelExtract
+        & $Tar -xjf $modelArchive -C $modelExtract
         if ($LASTEXITCODE -ne 0) { throw "Failed to extract $ModelArchiveName" }
 
         $extractedDir = Join-Path $modelExtract $ModelDirName
