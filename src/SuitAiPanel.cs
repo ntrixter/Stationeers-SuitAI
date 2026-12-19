@@ -1096,7 +1096,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
     private void UpdateVoice()
     {
-        if (!SuitAiConfig.Voice.Value) return;
+        if (!SuitAiConfig.Voice.Value || !SuitAiConfig.VoiceAutoRead.Value) return;
         if (!_wasBusy || _ai.Busy) return;
         if (SuitAiConfig.VoiceOnlyWhenClosed.Value && HasFocus) return;
         // Only a reply that finished this turn: nothing when the turn was stopped or failed (a System or Error
@@ -1271,6 +1271,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Section("VOICE");
         Toggle("Voice readback", SuitAiConfig.Voice.Value, v => { SuitAiConfig.Voice.Value = v; SuitVoice.RefreshAvailable(); if (!v) SuitVoice.Stop(); },
             "Reads AI replies aloud in-process on CPU via sherpa-onnx Kokoro.");
+        Toggle("Read replies automatically", SuitAiConfig.VoiceAutoRead.Value, v => SuitAiConfig.VoiceAutoRead.Value = v,
+            "Off: replies are read only when you press SPEAK.");
         Toggle("Read storm alerts", SuitAiConfig.VoiceAlerts.Value, v => SuitAiConfig.VoiceAlerts.Value = v,
             "Reads storm alerts aloud when voice readback is on.");
         Toggle("Only when panel is closed", SuitAiConfig.VoiceOnlyWhenClosed.Value, v => SuitAiConfig.VoiceOnlyWhenClosed.Value = v);

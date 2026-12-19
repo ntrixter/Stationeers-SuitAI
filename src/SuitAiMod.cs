@@ -94,6 +94,7 @@ public static class SuitAiConfig
     public static ConfigEntry<bool> Voice;
     public static ConfigEntry<bool> VoiceOnlyWhenClosed;
     public static ConfigEntry<bool> VoiceAlerts;
+    public static ConfigEntry<bool> VoiceAutoRead;
     public static ConfigEntry<float> VoiceVolume;
     public static ConfigEntry<float> VoiceSpeed;
     public static ConfigEntry<int> VoiceMaxChars;
@@ -159,6 +160,8 @@ public static class SuitAiConfig
             "Checks for storms without Claude and shows the answer as a notice. Empty = no hotkey (the STORM button in the panel still works).");
         Voice = File.Bind("Voice", "Enabled", true,
             "Read completed AI replies aloud on the CPU via sherpa-onnx Kokoro.");
+        VoiceAutoRead = File.Bind("Voice", "AutoRead", true,
+            "Read each finished AI reply aloud. Off: replies are read only when you press SPEAK.");
         VoiceAlerts = File.Bind("Voice", "ReadAlerts", true,
             "Read storm alerts aloud when voice readback is on.");
         VoiceOnlyWhenClosed = File.Bind("Voice", "OnlyWhenClosed", false,
