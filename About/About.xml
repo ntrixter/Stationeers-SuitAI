@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.11.5</Version>
+  <Version>0.12.2</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
@@ -67,6 +67,38 @@ Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity,
 Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
+[h3]Version 0.12.2[/h3]
+[list]
+[*]Security patches.
+[*]Settings that go back to their default when the mod updates are put back at the first start of the new version, with one notice. Settings that give access to others or skip approvals are only named, so you can check them.
+[*]The PROMPTS list counts tokens once.
+[*]Shorter alert texts: the chip's name and the word error no longer show twice.
+[/list]
+[h3]Version 0.12.1[/h3]
+[list]
+[*]Pinned panel: alerts now show their notice and repeat their sound while the panel is in the background. Giving it focus stops both, like opening it. Notices keep clear of the panel.
+[*]Info alerts, AI results and approvals use Suit AI's own chime at every volume, so they no longer sound like walking into a new area.
+[*]TEST on each alert type in Settings, ALERTS plays its sound at the current volume and shows a sample notice.
+[*]A muted alert says MUTED until when, and its menu has UNMUTE.
+[*]CLEAR and CLEAR FOR ALL work on the first click, also while alerts keep coming in.
+[*]ASK shows your question and one line about the alert in the chat. The AI still gets all of its data.
+[*]Stopped-chip alarms end when the chip runs again or its housing is turned off or removed. The entry says resolved and when.
+[*]Editing an alert line makes it a new alert at once, instead of a repeat of the old text.
+[*]Players in host mode can see the host's IC prompts and change their settings (Settings, PROMPTS) after joining, also on a dedicated server.
+[*]AI prompt notes and kept sessions are now separate per save.
+[*]Suit AI keeps the last 5 copies of your settings outside the game folder and puts them back if the settings file is lost.
+[*]The panel remembers its position and size after a restart.
+[/list]
+[h3]Version 0.12.0[/h3]
+[list]
+[*]Alerts from IC code: a comment line #!I (info) or #!A (alarm) raises an alert when the chip reaches it. {r0}, {sp}, {db.Setting} fill in live values; cd= sets the line's cooldown, notify= who hears it. Without the mod the lines are plain comments.
+[*]ALERTS in the header: the alert history per save, with filters, CLEAR, CLEAR FOR ALL, ASK (send the alert to your AI with your question), IC and MUTE. Storm notices go into it too.
+[*]Players near a StationMCP Gateway on the chip's network hear its alerts. Players in host mode who are away get them when they come in range, unless someone cleared them for everyone.
+[*]Stopped-chip alarm: a chip with alert lines that has an error or loses power while On.
+[*]Alert settings per kind (alarm, info, storm, AI result, chip stopped): notice, sound, voice, repeat. Quiet mode, muted chips and lines. A new alarm sound, and volumes up to 300%.
+[*]IC prompts (#!P, host only, off by default): a short read-only check on the host's Claude when a chip reaches the line, which can raise one alert. Cheapest model by default, a per-hour limit, and a rules file the host keeps (ic-prompt-rules.md).
+[*]Your AI can read alerts (get_alerts) and clear them for you (clear_alert), and is told when there are uncleared ones.
+[/list]
 [h3]Version 0.11.5[/h3]
 [list]
 [*]Less crowded top bar. Model, thinking effort, MY PC / HOST PC and WRITES are now at the bottom right, under SEND.

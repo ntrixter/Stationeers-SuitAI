@@ -124,6 +124,18 @@ internal static class SuitAiHost
             IcWatch.HostAsk(from.Key, o);
             return;
         }
+        if (op == "alert-clear" || op == "alert-clear-all")
+        {
+            // Any player who received the alert; AlertBus checks that, the id and the rate.
+            AlertBus.HandleClient(from, o, op);
+            return;
+        }
+        if (op == "prompts-get" || op == "prompts-set")
+        {
+            // Players in host mode on the allow list only; PromptAdmin checks that, the rate and the values.
+            PromptAdmin.HandleClient(from, o, op);
+            return;
+        }
         if (op == "want-host")
         {
             SuitAiAccess.RequestHost(from);
@@ -149,7 +161,7 @@ internal static class SuitAiHost
                 break;
             case "temp-pref": SetTempPrefs(ai, o); break;
             case "notes": ai.UseHostNotes = (bool?)o["on"] == true; break;
-            case "send": ai.Send((string)o["text"]); break;
+            case "send": ai.Send((string)o["text"], Capped(o["about"], 300), Capped(o["ctx"], 10000)); break;
             case "interrupt": ai.Interrupt(); break;
             case "resolve":
             {
@@ -169,6 +181,12 @@ internal static class SuitAiHost
             case "effort": ai.SetEffort((string)o["effort"]); break;
         }
         p.Dirty = true;
+    }
+
+    private static string Capped(JToken t, int max)
+    {
+        var s = t?.Type == JTokenType.String ? (string)t : null;
+        return s != null && s.Length > max ? s.Substring(0, max) : s;
     }
 
     private static void SetTempPrefs(SuitAiController ai, JObject o)
@@ -215,7 +233,7 @@ internal static class SuitAiHost
             ["seven"] = Window(ai.SevenDay),
             ["sessions"] = new JArray(ai.Sessions.Select(s => new JObject
             {
-                ["id"] = s.Id, ["name"] = s.Name, ["model"] = s.Model, ["effort"] = s.Effort, ["used"] = s.LastUsed,
+                ["id"] = s.Id, ["name"] = HostPrivacy.Redact(s.Name), ["model"] = s.Model, ["effort"] = s.Effort, ["used"] = s.LastUsed,
                 ["cu"] = s.ContextUsed, ["cs"] = s.ContextSize, ["tmp"] = s.Temp,
             })),
         };
@@ -237,7 +255,7 @@ internal static class SuitAiHost
                 {
                     ["i"] = i,
                     ["k"] = (int)e.Kind,
-                    ["t"] = e.Text,
+                    ["t"] = HostPrivacy.Redact(e.Text),
                     ["v"] = e.Version,
                     ["a"] = e.Approval != null && !e.Approval.Resolved,
                     ["ic"] = e.IcRef == 0 ? null : (JToken)e.IcRef.ToString(),

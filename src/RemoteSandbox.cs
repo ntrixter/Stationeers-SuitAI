@@ -57,6 +57,8 @@ internal static class RemoteSandbox
     /// <param name="shared">The shared notes folder for this player, or null when they don't use it.</param>
     public static string Check(string tool, JObject input, string workspace, string shared)
     {
+        var secret = HostPrivacy.RefuseInput(input?.ToString(Newtonsoft.Json.Formatting.None));
+        if (secret != null) return secret;
         if (tool != null && (tool.StartsWith("mcp__stationeers__") || tool.StartsWith(SuitMcp.ToolPrefix))) return null; // game tools, not files
         if (tool == "WebSearch") return null;
         if (tool == "WebFetch") return CheckUrl((string)input["url"]);

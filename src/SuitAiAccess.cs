@@ -56,6 +56,15 @@ internal static class SuitAiAccess
 
     public static Conn ForConnection(long connectionId) => Conns.Values.FirstOrDefault(c => c.Sender.Key == connectionId);
 
+    /// <summary>
+    /// May this sender see and change the host's IC prompt settings? Only a player whose Steam ID Steam has confirmed,
+    /// whose host mode is on, and who is on AllowedSteamIds: accepted for one join is not enough. Checked on every message.
+    /// </summary>
+    public static bool MayManage(Sender s) => MayManage(Get(s));
+
+    private static bool MayManage(Conn c) =>
+        c != null && c.State == State.Allowed && c.SteamId != 0 && IsWhitelisted(c.SteamId);
+
     // ---------- auth ----------
 
     public static void HandleAuth(Sender s, JObject o, string gameName)
@@ -217,7 +226,11 @@ internal static class SuitAiAccess
                 c.State = State.Verified;
                 c.Reason = "The host turned off host mode for you.";
             }
-            else continue;
+            else
+            {
+                if (on && c.State == State.Allowed) SendState(c); // accepted for this join, now on the list: PROMPTS shows
+                continue;
+            }
             Log.Info($"Host mode turned {(on ? "on" : "off")} for {c.Label}.");
             SendState(c);
         }
@@ -297,6 +310,7 @@ internal static class SuitAiAccess
             ["op"] = "access",
             ["s"] = c.State.ToString().ToLowerInvariant(),
             ["why"] = c.Reason,
+            ["ps"] = MayManage(c), // their panel shows PROMPTS; the host still checks every message
         });
     }
 

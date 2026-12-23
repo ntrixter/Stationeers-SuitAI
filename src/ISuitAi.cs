@@ -33,7 +33,9 @@ public interface ISuitAi : IDisposable
     void SetTemp(SessionInfo s, bool temp);
     void SetModel(string alias);
     void SetEffort(string effort);
-    void Send(string text);
+    /// <param name="about">One line shown under the message in the chat (ASK: which alert it is about).</param>
+    /// <param name="context">Extra text the AI gets and the chat does not show (ASK: the alert's data).</param>
+    void Send(string text, string about = null, string context = null);
     void Interrupt();
     void Resolve(ChatEntry entry, bool approve);
 }

@@ -279,7 +279,15 @@ public sealed partial class SuitAiController : ISuitAi
 
     // ---------- conversation ----------
 
-    public void Send(string text)
+    private string WithAlertsLine(string text)
+    {
+        if (text.StartsWith("/")) return text;
+        string line = null;
+        try { line = AlertBus.HeadsUp(_local ? SuitCaller.Me : SuitCaller.Remote(_connection)); } catch { }
+        return line == null ? text : text + "\n\n[Suit AI] " + line;
+    }
+
+    public void Send(string text, string about = null, string context = null)
     {
         text = text?.Trim();
         if (string.IsNullOrEmpty(text) || Busy) return;
@@ -297,14 +305,17 @@ public sealed partial class SuitAiController : ISuitAi
         Active.LastUsed = DateTime.Now;
         Store.Save();
 
-        Add(EntryKind.User, text);
-        if (IsAgy(Active.Model)) { AgySend(text); return; }
+        bool command = text.StartsWith("/");
+        Add(EntryKind.User, string.IsNullOrEmpty(about) || command ? text : text + "\n" + Alert.OneLine(about, 300));
+        // Alerts / TellAi: one short line about uncleared alerts, for the AI only (not in the chat log).
+        var sent = WithAlertsLine(string.IsNullOrEmpty(context) || command ? text : text + "\n\n" + context);
+        if (IsAgy(Active.Model)) { AgySend(sent); return; }
         if (!EnsureProcess()) return;
 
         _process.Send(new JObject
         {
             ["type"] = "user",
-            ["message"] = new JObject { ["role"] = "user", ["content"] = text }
+            ["message"] = new JObject { ["role"] = "user", ["content"] = sent }
         });
         Busy = true;
         Status = "Thinking";
@@ -453,9 +464,10 @@ public sealed partial class SuitAiController : ISuitAi
         return path;
     }
 
-    /// <summary>The stationeers and suit MCP servers, in Claude Code's mcpServers format (name to config).</summary>
-    private JObject BuildMcpServers()
+    /// <summary>The stationeers MCP server entry (config, ~/.claude.json, or the sidecar in the StationMCP mod), or null with why.</summary>
+    internal static JObject StationeersServer(out string missing)
     {
+        missing = null;
         JObject server = null;
         var exe = SuitAiConfig.StationMcpServerPath.Value;
         if (!string.IsNullOrWhiteSpace(exe))
@@ -476,8 +488,16 @@ public sealed partial class SuitAiController : ISuitAi
             // No setup needed: use the sidecar that ships inside the StationMCP mod.
             var found = SidecarLocator.Find(out var why);
             if (found != null) server = new JObject { ["type"] = "stdio", ["command"] = found, ["args"] = new JArray() };
-            else Add(EntryKind.Error, $"StationMCP sidecar not found. {why} Install the StationMCP mod, or set StationMcpServerPath in the mod config. Continuing without gateway tools.");
+            else missing = $"StationMCP sidecar not found. {why} Install the StationMCP mod, or set StationMcpServerPath in the mod config. Continuing without gateway tools.";
         }
+        return server;
+    }
+
+    /// <summary>The stationeers and suit MCP servers, in Claude Code's mcpServers format (name to config).</summary>
+    private JObject BuildMcpServers()
+    {
+        var server = StationeersServer(out var missing);
+        if (server == null && missing != null) Add(EntryKind.Error, missing);
 
         var servers = new JObject();
         var caller = _local ? SuitCaller.Me : SuitCaller.Remote(_connection);
@@ -876,7 +896,15 @@ Git:
     /// <summary>Approve, block or ask the player about one tool call. Shared by Claude Code and Antigravity.</summary>
     private void Decide(string requestId, string tool, JObject input)
     {
-        var detail = Trim(Describe(tool, input), 1200);
+        // The prompt rules card shows both texts whole (each at most IcPrompts.RulesMax), so nothing is approved unseen.
+        bool rules = tool == SuitMcp.ToolPrefix + "set_prompt_rules";
+        if (rules && ((string)input["text"] ?? "").Replace("\r", "").Length > IcPrompts.RulesMax)
+        {
+            RespondPermission(requestId, input, false, $"Refused: the prompt rules can be at most {IcPrompts.RulesMax} characters.");
+            Add(EntryKind.Error, $"Blocked: {ToolLabel(tool)}: the new text is over {IcPrompts.RulesMax} characters.");
+            return;
+        }
+        var detail = rules ? Describe(tool, input) : Trim(Describe(tool, input), 1200);
 
         // Keys, logins and browser data: refused for every player, even with approval.
         var secret = ReadGuard.CheckSecret(tool, input, WorkDir);
@@ -1126,6 +1154,12 @@ Git:
     private static string Describe(string tool, JObject input)
     {
         if (tool == "Bash") return (string)input["command"] ?? "";
+        if (tool == SuitMcp.ToolPrefix + "set_prompt_rules")
+        {
+            string old;
+            try { old = IcPrompts.ReadRules(); } catch { old = ""; }
+            return "IC prompt rules (ic-prompt-rules.md)\n--- old ---\n" + old + "\n--- new ---\n" + ((string)input["text"] ?? "");
+        }
         if (tool == "mcp__stationeers__set_ic_source" || tool == SuitMcp.ToolPrefix + "set_suit_ic" || tool == SuitMcp.ToolPrefix + "set_device_ic")
         {
             var copy = (JObject)input.DeepClone();

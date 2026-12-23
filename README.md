@@ -43,8 +43,55 @@ It covers single player, listen hosts, joining players and Windows dedicated ser
 - **Voice readback** (settings -> **VOICE**): reads AI replies aloud 100% offline on CPU inside the mod using `sherpa-onnx` with the Kokoro model (`kokoro-multi-lang-v1_0`, about 333 MB download) with zero GPU impact while playing. Storm alerts can be read aloud too.
   - On first setup, click **DOWNLOAD VOICE PACK** in Settings -> **VOICE** (or run `scripts/Install-VoiceRuntime.ps1`) to install the native `sherpa-onnx` runtime and INT8 model into `%LOCALAPPDATA%\SuitAI\Voice\` (kept outside the Stationeers mod folder so LaunchPad does not scan native DLLs).
   - Each AI reply also has a **SPEAK** button next to Copy; `Voice\voice_profile.json` picks the Kokoro speaker, and `Voice\game-lexicon.txt` holds pronunciations for game words.
+- **ALERTS** in the header lists alerts with a count of uncleared ones (red when one is an alarm). Filters: uncleared, all,
+  alarm, info. Each entry has **CLEAR** (read, for you only), **CLEAR FOR ALL**, **ASK** (attaches the alert to your next
+  message, so the AI gets its full data), **IC** (opens the chip in the IC view) and **MUTE** (this line, this chip, or the
+  chip for 1 h; a muted one says until when and has UNMUTE in the same menu). Cleared alerts stay in the history, kept per save (`Alerts.HistoryMax`, 200). Storm notices go into it too.
+  Settings -> **ALERTS**: toast, sound, voice and repeat for each kind (alarm, info, storm, AI result, chip stopped), quiet
+  mode, muted chips and lines, the alarm volume. Volumes go up to 300%. **TEST** plays a kind's sound and shows a sample notice.
+  With the panel pinned in the background, alerts notify and repeat as if it were closed; giving it focus counts as seen.
+- **IC comment alerts**: a comment line in normal IC code raises an alert when the chip reaches it. Without the mod it is
+  just a comment, so the chip runs the same.
+  ```
+  #!I Silo low: {r0} items left
+  #!A Liquid in O2 line cd=60
+  #!P Check the furnace room. Pressure is {r5} kPa.
+  ```
+  - `#!I` (or `#!info`) raises an info alert, `#!A` (`#!alarm`) an alarm. The tag must be on a line of its own; the IC view
+    marks one after an instruction in red, because the chip never stops on it.
+  - `{r0}`..`{r15}`, `{sp}`, `{ra}` and `{db.Setting}` (a logic value of the chip's own housing) are filled in when the line is reached.
+  - Keys at the end of the line: `cd=<seconds>` (cooldown for that line, default 300; repeats inside it raise the count),
+    `notify=all|near|owner|<player name>` (the name is the player's in-game name, so it only picks who receives), `sev=info|alarm` (`#!P` results), `keep` (`#!P`: resume the line's last AI session).
+  - Who hears it: players in range of a StationMCP Gateway on the chip's data network (`Gateways.MaxDistance`), or the
+    player carrying the chip. Players in host mode who are out of range or offline get it when they come in range, unless
+    it was cleared for everyone first.
+  - Chips run only on the host, so alerts come from the host's game.
+  - **Stopped-chip alarm** (`Alerts.StoppedChipCheck`, on): a chip with `#!` lines, on a network with a gateway, that has a
+    compile or runtime error, or loses power while On. Turning it Off is not a fault. The repeats end when the chip runs
+    again or its housing is turned Off or removed; the entry stays and says when it was resolved.
+- **IC prompts** (`#!P`, host only, off by default): Settings -> **PROMPTS** -> **Allow IC prompts**. A reached `#!P` line runs a
+  short read-only check on the host's Claude, which can raise one alert with the answer. Off, the line only raises an info
+  alert saying prompts are off.
+  - Players in host mode who are on `Multiplayer.AllowedSteamIds` see PROMPTS after joining too (also on a dedicated
+    server) and can change Allow IC prompts, the model, the runs per hour and the shortest cooldown on the host.
+  - Cheapest model by default (`Prompts.Model`, blank = haiku); `#!P sonnet: ...` picks one for that line. Lowest effort,
+    fresh session per run, answers capped at 200 characters.
+  - The run can only read: the tool allow-list is checked in code for every call. It can save short notes for the line's next run.
+  - `ic-prompt-rules.md` in `BepInEx\config\SuitAI` is added to every run. Ask Suit AI to change it (`set_prompt_rules`): the host, or a
+    player in host mode using HOST PC. The last 10 versions are kept.
+  - `#!P @name` uses a long prompt from `BepInEx\config\SuitAI\ic-prompts\saved\<save>.txt` (a line `@name`, then the prompt).
+  - Limits: `Prompts.MinEvery` (shortest cooldown, 60 s), `Prompts.MaxPerHour` (20), `Prompts.TimeoutSeconds` (120), one run
+    at a time. The PROMPTS list shows each line's runs, alerts and token cost.
+- The AI reads alerts with `get_alerts` and clears its own player's copy with `clear_alert` (asks first, like other changes).
+  Each message adds one short line when there are uncleared alerts (`Alerts.TellAi`). A player's AI sees only the alerts
+  that player got; on MY PC it reads the player's own copy.
 - All settings are also in the mod settings at the main menu, or `BepInEx\config\com.local.suitai.cfg`
   (`Appearance.UiScale`, `Appearance.Opacity`, `Appearance.Pinned`, ...).
+- Suit AI keeps the last 5 copies of the settings file and `alert-settings.json` in `%LOCALAPPDATA%\SuitAI\settings-backup` (not on
+  a dedicated server). If the settings file is missing or cut short at start, it puts the newest copy back and says so. At the first
+  start after a mod update it also puts back settings that went back to their default, except those that
+  give access (such as allowed Steam IDs, Share notes, Auto approval): it names them so you can check them. To
+  start over on purpose, delete that folder as well as the settings file.
 
 Install: subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3853152005).
 Full setup, including the LaunchPad repo install without the Workshop: [INSTALL.md](INSTALL.md).

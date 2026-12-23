@@ -67,6 +67,9 @@ internal static class SuitAiNet
 
     public static string ClientVersion(long connectionId) => ClientVersions.TryGetValue(connectionId, out var v) ? v : null;
 
+    /// <summary>Host: an encrypted session with this connection exists, so messages to it are delivered.</summary>
+    public static bool HasSession(long connectionId) => HostSessions.ContainsKey(connectionId);
+
     // The only messages that travel in plain text: the key exchange itself.
     private static bool IsKeyExchange(JObject o)
     {

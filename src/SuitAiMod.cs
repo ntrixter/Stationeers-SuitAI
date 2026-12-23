@@ -13,7 +13,7 @@ public sealed class SuitAiMod : ModBehaviour
 {
     public const string ModId = "com.local.suitai";
     public const string DisplayName = "Suit AI";
-    public const string Version = "0.11.5";
+    public const string Version = "0.12.2";
 
     public override void OnLoaded(ContentHandler contentHandler)
     {
@@ -22,6 +22,7 @@ public sealed class SuitAiMod : ModBehaviour
         {
             SuitAiConfig.Load(Config);
             PatchEach(new Harmony(ModId));
+            IcAlerts.Init();
             var host = new GameObject("SuitAI");
             DontDestroyOnLoad(host);
             host.AddComponent<SuitAiPanel>();
@@ -93,9 +94,22 @@ public static class SuitAiConfig
     public static ConfigEntry<float> SoundVolume;
     public static ConfigEntry<bool> Toasts;
     public static ConfigEntry<float> ToastSeconds;
+    public static ConfigEntry<float> AlarmVolume;
+    public static ConfigEntry<float> AlarmRepeatSeconds;
+    public static ConfigEntry<string> AlertNotify;
+    public static ConfigEntry<int> AlertHistoryMax;
+    public static ConfigEntry<bool> AlertsTellAi;
+    public static ConfigEntry<bool> StoppedChipCheck;
+    public static ConfigEntry<bool> PromptsEnabled;
+    public static ConfigEntry<bool> AllowIcPrompts;
+    public static ConfigEntry<string> PromptModel;
+    public static ConfigEntry<int> PromptMinEvery;
+    public static ConfigEntry<int> PromptMaxPerHour;
+    public static ConfigEntry<int> PromptTimeoutSeconds;
     public static ConfigEntry<bool> StormWatch;
     public static ConfigEntry<KeyboardShortcut> StormHotkey;
     public static ConfigEntry<float> IcWidth;
+    public static ConfigEntry<string> WindowRect;
     public static ConfigEntry<bool> Voice;
     public static ConfigEntry<bool> VoiceOnlyWhenClosed;
     public static ConfigEntry<bool> VoiceAlerts;
@@ -114,9 +128,10 @@ public static class SuitAiConfig
     public static void Load(ConfigFile modConfig)
     {
         var path = Path.Combine(Paths.ConfigPath, SuitAiMod.ModId + ".cfg");
-        File = modConfig != null && string.Equals(Path.GetFullPath(modConfig.ConfigFilePath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)
-            ? modConfig
-            : new ConfigFile(path, true);
+        bool shared = modConfig != null && string.Equals(Path.GetFullPath(modConfig.ConfigFilePath), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+        SettingsBackup.BeforeBind(path, Path.Combine(Paths.ConfigPath, "SuitAI", "alert-settings.json"));
+        if (shared) ReadAgain(modConfig, path);
+        File = shared ? modConfig : new ConfigFile(path, true);
         Hotkey = File.Bind("General", "Hotkey", new KeyboardShortcut(KeyCode.F6), "Opens and closes the suit AI panel.");
         ClaudePath = File.Bind("General", "ClaudePath", "",
             "Full path to claude.exe. Empty = %USERPROFILE%\\.local\\bin\\claude.exe, then PATH.");
@@ -164,8 +179,33 @@ public static class SuitAiConfig
             "Seven hex colours for Palette = Custom, in this order: background, line, text, dim, highlight, warning, danger.");
         Sound = File.Bind("Alerts", "Sound", true, "Play a sound when a reply arrives or an approval is waiting while the panel is closed.");
         SoundVolume = File.Bind("Alerts", "SoundVolume", 0.7f,
-            new ConfigDescription("Alert sound volume, times the game's own volume.", new AcceptableValueRange<float>(0f, 1f)));
-        Toasts = File.Bind("Alerts", "Toasts", true, "Show short one-line notices at the top of the screen while the panel is closed.");
+            new ConfigDescription("Volume of the reply sound and of the chime for info alerts, AI results and approvals. 1 = 100%, up to 3 = 300%. The game's own volume settings only apply to the reply sound, up to 100%.", new AcceptableValueRange<float>(0f, 3f)));
+        AlarmVolume = File.Bind("Alerts", "AlarmVolume", 1.5f,
+            new ConfigDescription("Volume of the alarm sound for alarm alerts (#!A lines, a stopped chip). 1 = 100%, up to 3 = 300%.", new AcceptableValueRange<float>(0f, 3f)));
+        AlarmRepeatSeconds = File.Bind("Alerts", "AlarmRepeatSeconds", 10f,
+            new ConfigDescription("Default repeat for alarm sounds, in seconds, until the panel is opened or gets focus, the alert is cleared, or a stopped chip runs again. 0 = once. Each player can change it per alert type in the ALERTS settings.", new AcceptableValueRange<float>(0f, 600f)));
+        AlertNotify = File.Bind("Alerts", "Notify", "Range",
+            new ConfigDescription("Host: who hears an IC alert when its line has no notify= key. Range = players in range of a StationMCP Gateway on the chip's data network (Gateways / MaxDistance). All = everyone.",
+                new AcceptableValueList<string>("Range", "All")));
+        AlertHistoryMax = File.Bind("Alerts", "HistoryMax", 200,
+            new ConfigDescription("Alerts kept in the ALERTS tab per save.", new AcceptableValueRange<int>(10, 5000)));
+        AlertsTellAi = File.Bind("Alerts", "TellAi", true,
+            "Add one short line about uncleared alerts to each chat message, so your AI knows about them without being asked.");
+        StoppedChipCheck = File.Bind("Alerts", "StoppedChipCheck", true,
+            "Host: raise an alarm when a chip with #! alert lines, on a network with a StationMCP Gateway, has a compile error, stops on an error, or loses power while its housing is On.");
+        PromptsEnabled = File.Bind("Prompts", "Enabled", true,
+            "Host: AI prompt runs from #!P lines. Off = no prompt runs at all, even with AllowIcPrompts on.");
+        AllowIcPrompts = File.Bind("Prompts", "AllowIcPrompts", false,
+            "Host only; players in host mode (AllowedSteamIds) can change it from their panel too. Any player can write IC code, and a #!P line runs this PC's AI. Off (default) = a reached #!P line only raises an info alert that prompts are off.");
+        PromptModel = File.Bind("Prompts", "Model", "",
+            "Host: model for #!P prompt runs: haiku, sonnet, opus or fable. Empty = the cheapest (haiku). A model named on the line (#!P sonnet: ...) overrides it for that line.");
+        PromptMinEvery = File.Bind("Prompts", "MinEvery", 60,
+            new ConfigDescription("Host: shortest cooldown, in seconds, a #!P line can set with cd=.", new AcceptableValueRange<int>(10, 86400)));
+        PromptMaxPerHour = File.Bind("Prompts", "MaxPerHour", 20,
+            new ConfigDescription("Host: most #!P prompt runs per hour for the whole game. Past it, a reached line raises an info alert instead.", new AcceptableValueRange<int>(1, 1000)));
+        PromptTimeoutSeconds = File.Bind("Prompts", "TimeoutSeconds", 120,
+            new ConfigDescription("Host: a #!P prompt run is stopped after this many seconds.", new AcceptableValueRange<int>(20, 900)));
+        Toasts = File.Bind("Alerts", "Toasts", true, "Show short one-line notices at the top of the screen while the panel is closed. Alerts also show while it is pinned and you are playing.");
         ToastSeconds = File.Bind("Alerts", "ToastSeconds", 6f,
             new ConfigDescription("How long reply notices stay on screen. Approvals and access requests stay until handled.", new AcceptableValueRange<float>(2f, 30f)));
         StormWatch = File.Bind("Alerts", "StormWatch", true,
@@ -190,6 +230,8 @@ public static class SuitAiConfig
             "Folder containing voice_profile.json and game-lexicon.txt. Empty = Voice\\ next to SuitAI.dll.");
         IcWidth = File.Bind("Appearance", "IcWidth", 0f,
             "Width of the IC view in the panel. Set by dragging the line between the chat and the IC view. 0 = default.");
+        WindowRect = File.Bind("Appearance", "WindowRect", "",
+            "Position and size of the panel (x, y, width, height). Set by moving or resizing it. Empty = default.");
         FontName = File.Bind("Appearance", "FontName", "",
             "Name of a game font to use for the panel. Empty = auto. Available names are logged at startup.");
 
@@ -215,8 +257,35 @@ public static class SuitAiConfig
         SuitShare = File.Bind("Suits", "SuitShare", true,
             "SUIT SHARE in the panel. On = other players' Suit AI may change your programmable suit. Off = they can only read it.");
 
+        File.Bind(SettingsBackupCore.MarkerSection, SettingsBackupCore.MarkerKey, SettingsBackupCore.MarkerValue,
+            new ConfigDescription("Do not remove. Shows Suit AI that this file is whole. Without it, Suit AI puts back its last copy from %LOCALAPPDATA%\\SuitAI\\settings-backup.",
+                null, new System.Collections.Generic.KeyValuePair<string, bool>("Visible", false)));
+
         DataDir = Path.Combine(Paths.ConfigPath, "SuitAI");
         Directory.CreateDirectory(DataDir);
+        SettingsBackup.Watch(File);
+    }
+
+    // StationeersMods read the file when it made the object, some time before this, so read it as it is now.
+    // Reload empties the object before it reads, and every Bind saves: binding after a failed read would write the
+    // defaults over the player's file. So on failure nothing is saved for this session.
+    private static void ReadAgain(ConfigFile file, string path)
+    {
+        for (int i = 0; ; i++)
+        {
+            try
+            {
+                if (System.IO.File.Exists(path)) file.Reload();
+                return;
+            }
+            catch (Exception e)
+            {
+                if (i < 5) { System.Threading.Thread.Sleep(100); continue; }
+                file.SaveOnConfigSet = false;
+                Log.Error("The settings file cannot be read. Using defaults until the next start; the file is left as it is", e);
+                return;
+            }
+        }
     }
 
     public static bool AutoApprove

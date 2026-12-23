@@ -148,6 +148,24 @@ internal sealed class IcView
 
     // ---------- tabs from the session log ----------
 
+    /// <summary>Opens a chip holder's tab (ALERTS "IC" button), as a tool step touching it would.</summary>
+    public void OpenRef(long id)
+    {
+        if (id == 0) return;
+        var key = "r" + id;
+        var tab = _tabs.FirstOrDefault(t => t.Key == key);
+        if (tab == null)
+        {
+            _session?.ClosedIcs?.Remove(id);
+            tab = new Tab { Key = key, Ref = id };
+            _tabs.Add(tab);
+        }
+        _current = tab;
+        Fresh = true;
+        _renderKey = null;
+        RefreshChrome();
+    }
+
     /// <summary>Called on every chat sync. Adds a tab for each IC a tool step touched, newest in front.</summary>
     public void Sync(SessionInfo session)
     {
@@ -567,7 +585,15 @@ internal sealed class IcView
             else if (Number.IsMatch(tok) || tok.StartsWith("HASH(") || tok.StartsWith("STR(")) sb.Append($"<color={num}>{esc}</color>");
             else sb.Append(esc);
         }
-        if (comment != null) sb.Append($"<color={dim}>{Ui.Escape(comment)}</color>");
+        if (comment != null)
+        {
+            if (line.Trim().Length > 0 && comment.StartsWith("#!"))
+                // An alert tag after an instruction is never reached as its own line: the chip runs the instruction.
+                sb.Append($"<color={Theme.Hex(Theme.Danger)}>{Ui.Escape(comment)}  ← own line needed</color>");
+            else if (line.Trim().Length == 0 && IcTag.Parse(comment, 0) != null)
+                sb.Append($"<color={Theme.Hex(Theme.Warn)}>{Ui.Escape(comment)}</color>");
+            else sb.Append($"<color={dim}>{Ui.Escape(comment)}</color>");
+        }
         return sb.ToString();
     }
 

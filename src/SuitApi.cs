@@ -17,6 +17,19 @@ using Newtonsoft.Json.Linq;
 
 namespace SuitAI;
 
+/// <summary>How a caller reaches the suit tools.</summary>
+internal enum CallerKind
+{
+    /// <summary>This PC's own player and their own Claude.</summary>
+    Own,
+    /// <summary>A joining player in host mode (HOST PC): their Claude runs on this host.</summary>
+    HostPc,
+    /// <summary>A joining player's own Claude (MY PC), relayed to the host.</summary>
+    Relayed,
+    /// <summary>An IC prompt run (#!P) on the host: read-only tools and raise_alert.</summary>
+    Prompt,
+}
+
 /// <summary>Who is asking: this PC's own player, or a joining player (by connection) on the host.</summary>
 internal readonly struct SuitCaller
 {
@@ -24,11 +37,20 @@ internal readonly struct SuitCaller
     public readonly long Connection;
     /// <summary>The caller's own SUIT EDIT setting as sent with a relayed request (null = look it up).</summary>
     public readonly bool? Edit;
+    public readonly CallerKind Kind;
+    /// <summary>Prompt runs: the run this caller belongs to.</summary>
+    public readonly int Run;
 
-    private SuitCaller(bool local, long connection, bool? edit) { Local = local; Connection = connection; Edit = edit; }
+    private SuitCaller(bool local, long connection, bool? edit, CallerKind kind, int run = 0)
+    {
+        Local = local; Connection = connection; Edit = edit; Kind = kind; Run = run;
+    }
 
-    public static SuitCaller Me => new SuitCaller(true, 0, null);
-    public static SuitCaller Remote(long connection, bool? edit = null) => new SuitCaller(false, connection, edit);
+    public static SuitCaller Me => new SuitCaller(true, 0, null, CallerKind.Own);
+    public static SuitCaller Remote(long connection, bool? edit = null) => new SuitCaller(false, connection, edit, CallerKind.HostPc);
+    public static SuitCaller Relayed(long connection, bool? edit) => new SuitCaller(false, connection, edit, CallerKind.Relayed);
+    /// <summary>An IC prompt run on the host. Acts as the host's own player for reads ("me"), never for writes.</summary>
+    public static SuitCaller Prompt(int run) => new SuitCaller(true, 0, false, CallerKind.Prompt, run);
 }
 
 /// <summary>
@@ -229,8 +251,19 @@ internal static class SuitApi
     public static JObject Call(SuitCaller c, string tool, JObject args)
     {
         args ??= new JObject();
+        // IC prompt runs: read tools and their own two outputs only, whatever the run asks for.
+        if (c.Kind == CallerKind.Prompt && !IcPrompts.SuitToolAllowed(tool))
+            throw new ToolError("IC prompt runs are read-only: " + tool + " is not allowed.");
+        if (c.Kind != CallerKind.Prompt && (tool == "raise_alert" || tool == "set_line_notes"))
+            throw new ToolError(tool + " is only for IC prompt runs.");
         switch (tool)
         {
+            case "get_alerts": return AlertBus.GetForAi(c, args);
+            case "clear_alert": return AlertBus.ClearForAi(c, args);
+            case "get_prompt_rules": return IcPrompts.GetRules(c);
+            case "set_prompt_rules": return IcPrompts.SetRules(c, args);
+            case "raise_alert": return IcPrompts.RaiseFromRun(c, args);
+            case "set_line_notes": return IcPrompts.SetNotes(c, args);
             case "list_suits": return ListSuits(c);
             case "list_players": return ListPlayers(c);
             case "read_suit": return ReadSuit(c, Find(c, args));

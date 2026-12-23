@@ -29,6 +29,10 @@ internal sealed class RemoteSuitAi : ISuitAi
     private string _access = "connecting";
     private string _why;
     private int _authTries;
+    private bool _mayManagePrompts;
+
+    /// <summary>The host lets this player see and change its IC prompt settings (host mode, on its allow list).</summary>
+    public bool MayManagePrompts => _mayManagePrompts && _access == "allowed" && SuitAiNet.ClientEncrypted && !VersionMismatch;
 
     // Encryption: an RSA key pair for this join; the host answers with session keys (see CryptoSession).
     private Task<System.Security.Cryptography.RSA> _rsaTask;
@@ -125,6 +129,7 @@ internal sealed class RemoteSuitAi : ISuitAi
     {
         _started = Time.realtimeSinceStartup;
         SuitAiNet.Clear();
+        PromptAdmin.ResetClient();
         try { _relay.Start(); }
         catch (Exception e) { Log.Warn("MCP relay could not start: " + e.Message); }
     }
@@ -186,6 +191,10 @@ internal sealed class RemoteSuitAi : ISuitAi
                 case "mcp-r": _relay.Complete((int?)o["id"] ?? 0, (string)o["r"]); break;
                 case "suit-r": SuitMcp.CompleteRelayed(o); break;
                 case "ic-lines": IcWatch.ApplyFromHost(o); break;
+                case "prompts": if (MayManagePrompts) PromptAdmin.ApplyFromHost(o); break;
+                case "alert":
+                case "alert-up":
+                case "alerts-save": if (!VersionMismatch) AlertBus.HandleHost(o); break;
             }
         });
         bool linked = SuitAiNet.ClientEncrypted && !VersionMismatch;
@@ -291,6 +300,7 @@ internal sealed class RemoteSuitAi : ISuitAi
         var was = _access;
         _access = state;
         _why = (string)o["why"];
+        _mayManagePrompts = (bool?)o["ps"] == true;
         if (state == "allowed")
         {
             if (was != "allowed")
@@ -412,7 +422,7 @@ internal sealed class RemoteSuitAi : ISuitAi
         ContentChanged?.Invoke();
     }
 
-    public void Send(string text)
+    public void Send(string text, string about = null, string context = null)
     {
         if (string.IsNullOrWhiteSpace(text) || Busy) return;
         if (!_connected || _access != "allowed")
@@ -428,7 +438,7 @@ internal sealed class RemoteSuitAi : ISuitAi
             Ready();
             return;
         }
-        SuitAiNet.SendToHost(new JObject { ["op"] = "send", ["text"] = text.Trim() });
+        SuitAiNet.SendToHost(new JObject { ["op"] = "send", ["text"] = text.Trim(), ["about"] = about, ["ctx"] = context });
         Busy = true;
         Status = "Sending";
     }

@@ -32,7 +32,7 @@ public sealed class ClaudeProcess : IDisposable
         }
     }
 
-    public void Start(string exe, string workingDirectory, IList<string> args, string model)
+    public void Start(string exe, string workingDirectory, IList<string> args, string model, IDictionary<string, string> env = null)
     {
         Model = model;
         var psi = new ProcessStartInfo
@@ -57,6 +57,8 @@ public sealed class ClaudeProcess : IDisposable
                 key.StartsWith("CLAUDE_CODE_ENTRYPOINT", StringComparison.OrdinalIgnoreCase))
                 psi.EnvironmentVariables.Remove(key);
         }
+
+        if (env != null) foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
 
         Log.Info($"Starting: {exe} {psi.Arguments}");
         _process = Process.Start(psi);

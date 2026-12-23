@@ -20,7 +20,7 @@ namespace SuitAI;
 /// has focus. Holding the game's Mouse Control key (Left Alt by default) frees the cursor as usual; a click on the
 /// window then gives it focus, and a click outside it gives control back to the game.
 /// </summary>
-public sealed class SuitAiPanel : MonoBehaviour, IModal
+public sealed partial class SuitAiPanel : MonoBehaviour, IModal
 {
     private const string InputStateKey = "SuitAI";
 
@@ -42,7 +42,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private int _lastApprovals;
     private readonly HashSet<ulong> _accessToasted = new HashSet<ulong>();
 
-    private enum Popup { None, Sessions, Players }
+    private enum Popup { None, Sessions, Players, Alerts }
     private Popup _popup;
     private SessionInfo _renaming, _confirmDelete;
     private ulong _confirmForget;
@@ -66,7 +66,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private bool _resizing;
     private Meter _five, _seven, _context;
     private Ui.Btn _pinBtn;
-    private Ui.Btn _sessionBtn, _tempBtn, _newBtn, _aiBtn, _writesBtn, _sendBtn, _icBtn, _gearBtn, _stormBtn;
+    private Ui.Btn _sessionBtn, _tempBtn, _newBtn, _aiBtn, _writesBtn, _sendBtn, _icBtn, _gearBtn, _stormBtn, _alertsBtn;
     private string _stormLine; // answer to a STORM press, shown in the status line for a while
     private float _stormLineUntil;
     private int _playersVersion = -1;
@@ -78,6 +78,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private string _section = "PANEL"; // the settings section on show
     private DropMenu _menu;
     private Ui.Btn _menuOwner; // lit while its menu is open
+    private Ui.Tone _menuOwnerTone; // its tone before that
     private IcView _icView;
     private TextMeshProUGUI _emptyHint;
     private RectTransform _staleBar;
@@ -130,6 +131,10 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
     private void DisposeAll()
     {
+        try { AlertBus.Flush(); } catch { }
+        try { SaveWindow(true); } catch { }
+        SettingsBackup.Flush();
+        try { IcPrompts.Shutdown(); } catch { }
         SuitVoice.Shutdown();
         _local?.Dispose();
         _remote?.Dispose();
@@ -176,6 +181,10 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Guard("voice", SuitVoice.Pump);
         Guard("suit tools", SuitMcp.Pump);
         Guard("gateway pipes", GatewayPipe.Pump);
+        Guard("ic alerts", IcAlerts.Pump);
+        Guard("ic prompts", IcPrompts.Pump);
+        Guard("alerts", AlertBus.Update);
+        Guard("settings backup", SettingsBackup.Tick);
 
         if (_built && !_canvasGo)
         {
@@ -227,11 +236,14 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         });
         if (_accessVersion != SuitAiAccess.Version) RebuildAccess();
         if (_popup == Popup.Players && _playersVersion != SuitAiAccess.Version) _listDirty = true;
+        if (_open && _popup == Popup.Alerts && AlertListStale()) _listDirty = true;
         // Through the host, delete and rename take effect when the host's reply arrives, after the list was rebuilt.
         // Rebuild when the list changes; not while a name is being typed, which a rebuild would reset.
         if (_open && _popup == Popup.Sessions && _renaming == null && SessionsKey() != _sessionsKey) _listDirty = true;
+        Guard("prompts settings", UpdatePrompts);
         if (!_open) return;
         Guard("pin", UpdatePin);
+        Guard("window", () => SaveWindow(false));
 
         if (_anim < 1f)
         {
@@ -261,9 +273,12 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             SyncChat();
             if (stick) ScrollToBottom();
         }
-        if (_listDirty) { _listDirty = false; RebuildList(); }
+        // A rebuild between press and release would destroy the button under the mouse, and the click with it.
+        if (_listDirty && !(_popup == Popup.Alerts && MouseBusy)) { _listDirty = false; RebuildList(); }
         if (_settingsDirty) { _settingsDirty = false; RebuildSettings(); }
     }
+
+    private static bool MouseBusy => UnityEngine.Input.GetMouseButton(0) || UnityEngine.Input.GetMouseButtonUp(0);
 
     private static float Scale => Mathf.Clamp(SuitAiConfig.UiScale.Value, 0.6f, 1.6f);
 
@@ -358,6 +373,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         try { MouseModeController.AddModal(this); }
         catch (Exception e) { Log.Warn("AddModal failed: " + e.Message); }
         _toasts.RemoveWhere(k => k == "reply"); // seen
+        AlertsSeen();
         _dirty = true;
         _forceScroll = true;
         SetPopup(Popup.None);
@@ -389,6 +405,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     {
         if (!Pinned)
         {
+            if (!_focused) AlertsSeen(); // unpinned in the background: a normal open panel now
             _focused = true;
             _clickOutside = false;
             _group.blocksRaycasts = true;
@@ -425,6 +442,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _focused = true;
         _clickOutside = false;
         _group.blocksRaycasts = true;
+        AlertsSeen();
         if (typing) FocusInput();
     }
 
@@ -514,6 +532,33 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         if (!wasFocused) Unfocus();
     }
 
+    // Window position and size, kept in the settings file. Written once the mouse is let go, not on every drag step.
+    private bool _windowMoved;
+
+    private void SaveWindow(bool now)
+    {
+        if (!_windowMoved || !_window || (!now && MouseBusy)) return;
+        _windowMoved = false;
+        var p = _window.anchoredPosition;
+        var s = _window.sizeDelta;
+        SuitAiConfig.WindowRect.Value = string.Join(", ", new[] { p.x, p.y, s.x, s.y }.Select(v => Mathf.Round(v).ToString("0", CultureInfo.InvariantCulture)));
+    }
+
+    private void LoadWindow()
+    {
+        if (_savedPos != null || _savedSize != null) return;
+        var parts = (SuitAiConfig.WindowRect.Value ?? "").Split(',');
+        if (parts.Length != 4) return;
+        var v = new float[4];
+        for (int i = 0; i < 4; i++)
+            if (!float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out v[i]) || !(Mathf.Abs(v[i]) < 20000f)) return;
+        // Open() moves and shrinks it to fit the screen.
+        _savedPos = new Vector2(v[0], v[1]);
+        _savedSize = new Vector2(Mathf.Max(MinWindow.x, v[2]), Mathf.Max(MinWindow.y, v[3]));
+    }
+
+    private static readonly Vector2 MinWindow = new Vector2(640, 420);
+
     private void Build()
     {
         _themeVersion = Theme.Version;
@@ -555,6 +600,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _window = Ui.Rect("SuitAI Window", canvasRt);
         _window.anchorMin = _window.anchorMax = new Vector2(0.5f, 0.5f);
         _window.pivot = new Vector2(0f, 1f);
+        LoadWindow();
         var size = _savedSize ?? new Vector2(Mathf.Clamp(GameStyle.DefaultSize.x * 1.05f, 720f, 1500f), Mathf.Clamp(GameStyle.DefaultSize.y * 0.9f, 480f, 1300f));
         _window.sizeDelta = size;
         _window.anchoredPosition = _savedPos ?? new Vector2(-size.x / 2f, size.y / 2f);
@@ -577,6 +623,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         BuildAccess(k);
         BuildBody(k);
         BuildStale(k);
+        BuildAsk(k);
         BuildInput(k);
         BuildUsage(k);
         BuildResizeHandles(k);
@@ -598,7 +645,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         hit.color = new Color(0, 0, 0, 0.001f);
         var mover = bar.gameObject.AddComponent<DragMover>();
         mover.Target = _window;
-        mover.Changed = () => { ClampWindow(); _savedPos = _window.anchoredPosition; };
+        mover.Changed = () => { ClampWindow(); _savedPos = _window.anchoredPosition; _windowMoved = true; };
 
         var title = Ui.Text(bar, "SUIT·AI", GameStyle.BodySize * 1.05f, Theme.Accent, TextAlignmentOptions.MidlineLeft, false, "Title");
         title.characterSpacing = 12f;
@@ -639,6 +686,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         var spacer = Ui.Rect("Spacer", bar);
         Ui.Layout(spacer, flexW: 1, minW: 6 * k);
 
+        _alertsBtn = Chip(bar, "ALERTS", () => SetPopup(_popup == Popup.Alerts ? Popup.None : Popup.Alerts), Ui.Tone.Normal, "Alerts");
+        _alertsBtn.FitWidth(10 * k);
         _stormBtn = Chip(bar, "STORM", () => StormCheck.Start(true), Ui.Tone.Normal, "Storm");
         _stormBtn.FitWidth(10 * k);
         _icBtn = Chip(bar, "IC", () => SetIc(_settingsOpen || !_icOpen), Ui.Tone.Normal, "IC");
@@ -1049,7 +1098,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             r.Target = _window;
             r.Left = left;
             r.Top = top;
-            r.Min = new Vector2(640, 420);
+            r.Min = MinWindow;
             r.Started = () => _resizing = true;
             r.Ended = () =>
             {
@@ -1058,6 +1107,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
                 ClampWindow();
                 _savedSize = _window.sizeDelta;
                 _savedPos = _window.anchoredPosition;
+                _windowMoved = true;
             };
         }
     }
@@ -1139,6 +1189,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         var storm = StormCheck.Last?.Kind;
         _stormBtn.SetTone(storm == StormCheck.Kind.InStorm ? Ui.Tone.Danger : storm == StormCheck.Kind.Incoming ? Ui.Tone.Warn : Ui.Tone.Normal);
 
+        RefreshAlertsChip();
+
         _icBtn.SetText(_icView.TabCount > 0 ? $"IC <color={Theme.Hex(Theme.Dim)}>{_icView.TabCount}</color>" : "IC");
         _icBtn.FitWidth(12 * _k, 52 * _k);
         _icBtn.SetTone(_icOpen && !_settingsOpen ? Ui.Tone.Selected : _icView.Fresh ? Ui.Tone.Accent : Ui.Tone.Normal);
@@ -1203,7 +1255,13 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private void UpdateAlerts()
     {
         var key = SuitAiConfig.Hotkey.Value.ToString();
-        _toasts.SetHidden(_open || !SuitAiConfig.Toasts.Value || !InGame());
+        bool noticesOn = SuitAiConfig.Toasts.Value, inGame = InGame(), open = _open, focus = HasFocus;
+        _toasts.SetFilter(k =>
+            inGame && (k == "settings" || (noticesOn && (!open
+                || k.StartsWith("test:", StringComparison.Ordinal)
+                || (!focus && (k == "storm" || k.StartsWith("alert:", StringComparison.Ordinal)))))));
+        _toasts.Place(_open ? _window : null);
+        if (inGame && SettingsBackup.TakeNotice()) _toasts.Show("settings", SettingsBackup.Notice, Theme.Warn, 25f);
 
         // A reply finished.
         if (_wasBusy && !_ai.Busy && !HasFocus)
@@ -1240,6 +1298,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _accessToasted.RemoveWhere(id => !ids.Contains(id));
         _toasts.RemoveWhere(k => k.StartsWith("access:") && !ids.Contains(ulong.TryParse(k.Substring(7), out var id) ? id : 0));
 
+        Guard("alert toasts", UpdateAlertToasts);
         _toasts.Update();
     }
 
@@ -1325,20 +1384,32 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             _stormLine = StormCheck.Line(r);
             _stormLineUntil = Time.unscaledTime + 10f;
         }
+        // Changes go into the ALERTS history; a press only answers the press. Storm type settings (ALERTS) apply.
+        if (changed && !manual)
+        {
+            if (r.Kind == StormCheck.Kind.Incoming || r.Kind == StormCheck.Kind.InStorm) StormToHistory(r.Kind, StormCheck.Line(r));
+            else if (r.Kind == StormCheck.Kind.None && (was == StormCheck.Kind.Incoming || was == StormCheck.Kind.InStorm)) StormToHistory(r.Kind, "Storm over  ·  " + r.Station);
+        }
+        bool toast = manual || StormToast, sound = StormSound, voice = manual || StormVoice;
         switch (r.Kind)
         {
             case StormCheck.Kind.Incoming:
-                if (manual || changed) _toasts.Show("storm", line, Theme.Warn, 0);
-                if (changed && !manual) AlertSound.Play(AlertSound.Kind.Attention);
-                if (manual || changed) SpeakAlert("Storm incoming in " + SpokenTime(r.StartsAt - Time.time) + ".");
+                if ((manual || changed) && toast) _toasts.Show("storm", line, Theme.Warn, 0);
+                if (changed && !manual && sound) AlertSound.Play(AlertSound.Kind.Attention);
+                if ((manual || changed) && voice) SpeakAlert("Storm incoming in " + SpokenTime(r.StartsAt - Time.time) + ".");
                 break;
             case StormCheck.Kind.InStorm:
-                if (manual || changed) _toasts.Show("storm", line, Theme.Danger, manual ? SuitAiConfig.ToastSeconds.Value : 30f);
-                if (changed && !manual) AlertSound.Play(AlertSound.Kind.Attention);
-                if (manual || changed) SpeakAlert("Storm now.");
+                if ((manual || changed) && toast) _toasts.Show("storm", line, Theme.Danger, manual ? SuitAiConfig.ToastSeconds.Value : 30f);
+                if (changed && !manual && sound) AlertSound.Play(AlertSound.Kind.Attention);
+                if ((manual || changed) && voice) SpeakAlert("Storm now.");
                 break;
             case StormCheck.Kind.None:
-                if (was == StormCheck.Kind.Incoming || was == StormCheck.Kind.InStorm) { _toasts.Show("storm", "Storm over  ·  " + Ui.Escape(r.Station), Theme.Accent, SuitAiConfig.ToastSeconds.Value); SpeakAlert("Storm over."); }
+                if (was == StormCheck.Kind.Incoming || was == StormCheck.Kind.InStorm)
+                {
+                    if (toast) _toasts.Show("storm", "Storm over  ·  " + Ui.Escape(r.Station), Theme.Accent, SuitAiConfig.ToastSeconds.Value);
+                    else _toasts.Remove("storm");
+                    if (voice) SpeakAlert("Storm over.");
+                }
                 else if (manual) { _toasts.Show("storm", line, Theme.Accent, SuitAiConfig.ToastSeconds.Value); SpeakAlert("No storm warning."); }
                 break;
             default: // the watch stays quiet when it cannot read a station; a press says why
@@ -1411,6 +1482,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         CloseMenu();
         _menu = new DropMenu(_window, (RectTransform)owner.Button.transform, width, _k, fill, CloseMenu);
         _menuOwner = owner;
+        _menuOwnerTone = owner.Tone;
         owner.SetTone(Ui.Tone.Selected);
     }
 
@@ -1419,7 +1491,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         if (_menu == null) return;
         _menu.Destroy();
         _menu = null;
-        if (_menuOwner?.Button) _menuOwner.SetTone(Ui.Tone.Normal);
+        if (_menuOwner?.Button) _menuOwner.SetTone(_menuOwnerTone);
         _menuOwner = null;
         // A text field in the menu does not report losing focus when it is destroyed.
         try { KeyManager.RemoveInputState(InputStateKey); } catch { }
@@ -1546,12 +1618,16 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         }
     }
 
-    private static readonly string[] Sections = { "PANEL", "SESSIONS", "ALERTS", "VOICE", "SUIT", "MULTIPLAYER", "READ FOLDERS" };
+    private static readonly string[] AllSections = { "PANEL", "SESSIONS", "ALERTS", "PROMPTS", "VOICE", "SUIT", "MULTIPLAYER", "READ FOLDERS" };
+    // PROMPTS is the host's, because IC prompts run on the host's Claude. Joined players in host mode get it too.
+    private IEnumerable<string> Sections => AllSections.Where(s => s != "PROMPTS" || MayPrompts);
+    private static readonly float[] VolumeSteps = { 0f, 0.1f, 0.25f, 0.5f, 0.7f, 1f, 1.5f, 2f, 3f };
 
     private void RebuildSettings()
     {
         if (!_settingsContent) return;
         CloseMenu();
+        if (_section == "PROMPTS" && !MayPrompts) _section = "PANEL";
         foreach (Transform c in _settingsNav) Destroy(c.gameObject);
         foreach (Transform c in _settingsContent) Destroy(c.gameObject);
         float k = _k;
@@ -1608,15 +1684,41 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
                 break;
 
             case "ALERTS":
-                Toggle("Sound when a reply arrives", SuitAiConfig.Sound.Value, v => SuitAiConfig.Sound.Value = v);
-                Drop("Volume", SuitAiConfig.SoundVolume.Value, new[] { 0f, 0.1f, 0.25f, 0.5f, 0.7f, 0.85f, 1f }, percent, v =>
+                Toggle("Sounds", SuitAiConfig.Sound.Value, v => SuitAiConfig.Sound.Value = v,
+                    "Replies, approvals and alerts. Off: no sounds at all.");
+                Drop("Volume", SuitAiConfig.SoundVolume.Value, VolumeSteps, percent, v =>
                 {
                     SuitAiConfig.SoundVolume.Value = v;
-                    AlertSound.Play(AlertSound.Kind.Reply);
+                    AlertSound.Play(AlertSound.Kind.Reply, true);
+                });
+                Drop("Alarm volume", SuitAiConfig.AlarmVolume.Value, VolumeSteps, percent, v =>
+                {
+                    SuitAiConfig.AlarmVolume.Value = v;
+                    AlertSound.Play(AlertSound.Kind.Alarm, true);
                 });
                 Toggle("Notices at top of screen", SuitAiConfig.Toasts.Value, v => SuitAiConfig.Toasts.Value = v);
                 Drop("Notice time", SuitAiConfig.ToastSeconds.Value, new[] { 4f, 6f, 10f, 15f, 20f, 30f }, v => $"{v:0.#} s", v => SuitAiConfig.ToastSeconds.Value = v);
                 Toggle("Storm watch (no Claude)", SuitAiConfig.StormWatch.Value, v => SuitAiConfig.StormWatch.Value = v);
+                Toggle("Tell my AI about alerts", SuitAiConfig.AlertsTellAi.Value, v => SuitAiConfig.AlertsTellAi.Value = v,
+                    "Adds one short line to each message when you have uncleared alerts.");
+                AlertTypeSettings(Row, Drop, k);
+                if (!SuitAiNet.IsClient)
+                {
+                    Note("Host: IC comment alerts (#!I, #!A, #!P lines in IC code) and the stopped-chip alarm run on this game." +
+                         (IcAlerts.Hooked ? "" : " The chip hook did not apply to this game version, so IC alerts are off."));
+                    Toggle("Stopped-chip alarm", SuitAiConfig.StoppedChipCheck.Value, v => SuitAiConfig.StoppedChipCheck.Value = v,
+                        "Alarm when a chip with #! lines, on a network with a StationMCP Gateway, has an error or loses power while On.");
+                    DropButton("Who hears IC alerts", SuitAiConfig.AlertNotify.Value == "All" ? "Everyone" : "Gateway range", 220 * k, menu =>
+                    {
+                        MenuItem(menu, "Gateway range", SuitAiConfig.AlertNotify.Value != "All", true, () => { SuitAiConfig.AlertNotify.Value = "Range"; _settingsDirty = true; });
+                        MenuItem(menu, "Everyone", SuitAiConfig.AlertNotify.Value == "All", true, () => { SuitAiConfig.AlertNotify.Value = "All"; _settingsDirty = true; });
+                    });
+                    Drop("History kept", SuitAiConfig.AlertHistoryMax.Value, new[] { 50f, 100f, 200f, 500f, 1000f }, v => $"{v:0}", v => SuitAiConfig.AlertHistoryMax.Value = Mathf.RoundToInt(v));
+                }
+                break;
+
+            case "PROMPTS":
+                PromptSettings(Row, Toggle, Drop, DropButton, Note, k);
                 break;
 
             case "VOICE":
@@ -1900,9 +2002,9 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     {
         if (_ai.Busy || _input == null) return;
         var text = _input.text;
-        if (string.IsNullOrWhiteSpace(text)) return;
+        if (string.IsNullOrWhiteSpace(text) && _askAlert == null) return;
         _input.text = "";
-        _ai.Send(text);
+        SendWithAsk(text);
         SetPopup(Popup.None);
         SetSettings(false);
         _forceScroll = true;
@@ -2191,6 +2293,11 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         if (_popup == Popup.Players)
         {
             BuildPlayers(k, h);
+            return;
+        }
+        if (_popup == Popup.Alerts)
+        {
+            BuildAlertList(k);
             return;
         }
 
