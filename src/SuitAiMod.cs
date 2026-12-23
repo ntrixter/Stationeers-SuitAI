@@ -13,7 +13,7 @@ public sealed class SuitAiMod : ModBehaviour
 {
     public const string ModId = "com.local.suitai";
     public const string DisplayName = "Suit AI";
-    public const string Version = "0.10.3";
+    public const string Version = "0.11.5";
 
     public override void OnLoaded(ContentHandler contentHandler)
     {
@@ -140,7 +140,7 @@ public static class SuitAiConfig
             new ConfigDescription("Ask = Approve/Deny prompt for writes. Auto = approve writes automatically.",
                 new AcceptableValueList<string>("Ask", "Auto")));
         TempByDefault = File.Bind("Sessions", "TempByDefault", false,
-            "New chats are temporary. After a break of TempIdleMinutes your next message clears the temp chat first and keeps its title, which uses less of your limits than going back to a long one. KEEP in the panel turns a temp chat into a normal one.");
+            "New chats are temporary. After a break of TempIdleMinutes your next message clears the temp chat first and keeps its title, which uses less of your limits than going back to a long one. TEMP / KEEP on the session button switches the open chat.");
         TempContinueSmall = File.Bind("Sessions", "TempContinueSmall", true,
             "Continue small chats after a break. On = a temp chat smaller than TempMinTokens continues instead of being cleared. Off = every temp chat is cleared after the break.");
         TempMinTokens = File.Bind("Sessions", "TempMinTokens", 40000,
@@ -207,7 +207,7 @@ public static class SuitAiConfig
             "Use host's notes in the panel settings. When you join a game with HOST PC: On = your Suit AI reads and adds to the host's shared device notes, if the host shares them. Off = it keeps notes in your own workspace on the host's PC.");
 
         GuestClaude = File.Bind("Multiplayer", "GuestClaude", "Auto",
-            new ConfigDescription("When you join someone else's game: Mine = your own Claude Code or Antigravity (agy) on this PC (game tools reach the host's game through Suit AI). Host = the host's Claude Code (the host must allow you). Auto = Mine if Claude Code or agy is installed here, else Host. The MY PC / HOST PC button in the panel sets this.",
+            new ConfigDescription("When you join someone else's game: Mine = your own Claude Code or Antigravity (agy) on this PC (game tools reach the host's game through Suit AI). Host = the host's Claude Code (the host must allow you). Auto = Mine if Claude Code or agy is installed here, else Host. MY PC / HOST PC in the AI menu (bottom right of the panel) sets this.",
                 new AcceptableValueList<string>("Auto", "Mine", "Host")));
 
         SuitEdit = File.Bind("Suits", "SuitEdit", true,

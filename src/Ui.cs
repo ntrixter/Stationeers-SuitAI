@@ -141,6 +141,8 @@ internal static class Ui
         public TextMeshProUGUI Label;
         public LayoutElement Layout;
         public Image Icon;
+        /// <summary>Down arrow on the right edge. Separate from the label, so a name that is cut keeps it.</summary>
+        public TextMeshProUGUI Arrow;
         public Tone Tone;
 
         public void SetTone(Tone tone) { Tone = tone; ApplyTone(this, tone); }
@@ -152,21 +154,30 @@ internal static class Ui
             ApplyTone(this, Tone);
         }
         internal float FitPad, FitMin;
+        /// <summary>The width the whole label needs, kept while the chip itself may be squeezed.</summary>
+        internal float FitWant;
+        /// <summary>Room beside the label for something else in the chip: the arrow, or a small button.</summary>
+        internal float PadLeft, PadRight;
 
         /// <summary>Width that fits the label, for chips in a row.</summary>
         public void FitWidth(float pad, float min = 0f)
         {
             FitPad = pad; FitMin = min;
+            // The label's own margins must not be wider than the padding, or a label that cuts with an ellipsis is
+            // always a few pixels short and loses its last letter.
+            float side = Mathf.Min(10f, pad);
+            Label.rectTransform.offsetMin = new Vector2(side + PadLeft, 2);
+            Label.rectTransform.offsetMax = new Vector2(-side - PadRight, -2);
             // A label built under a hidden panel has not woken up and measures 0 wide; fit it when first shown.
             if (!Label.gameObject.activeInHierarchy)
             {
                 var defer = Button.GetComponent<FitWhenShown>() ?? Button.gameObject.AddComponent<FitWhenShown>();
                 defer.Btn = this;
-                Layout.preferredWidth = Layout.minWidth = Mathf.Max(min, pad * 2f);
+                Layout.preferredWidth = Layout.minWidth = Mathf.Max(min, pad * 2f + PadLeft + PadRight);
                 return;
             }
             Label.ForceMeshUpdate();
-            Layout.preferredWidth = Mathf.Max(min, Label.preferredWidth + pad * 2f);
+            Layout.preferredWidth = Mathf.Max(min, Mathf.Ceil(Label.preferredWidth) + 2f + pad * 2f + PadLeft + PadRight);
             Layout.minWidth = Layout.preferredWidth;
         }
     }
@@ -199,6 +210,20 @@ internal static class Ui
         var btn = new Btn { Button = b, Image = img, Edge = edge, Label = t, Layout = Layout(b) };
         btn.SetTone(tone);
         return btn;
+    }
+
+    /// <summary>Adds the down arrow of a button that opens a menu or list. Call FitWidth after it.</summary>
+    public static void AddArrow(Btn btn, float k)
+    {
+        var t = Text(btn.Button.transform, "›", btn.Label.fontSize, btn.Label.color, TextAlignmentOptions.Center, false, "Arrow");
+        var rt = t.rectTransform;
+        rt.anchorMin = rt.anchorMax = new Vector2(1, 0.5f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.sizeDelta = new Vector2(14 * k, 14 * k);
+        rt.anchoredPosition = new Vector2(-13 * k, 0);
+        rt.localRotation = Quaternion.Euler(0, 0, -90);
+        btn.Arrow = t;
+        btn.PadRight = 14 * k;
     }
 
     /// <summary>A square chip with an icon instead of a label.</summary>
@@ -244,6 +269,7 @@ internal static class Ui
         btn.Button.colors = cb;
         if (btn.Edge) btn.Edge.color = line;
         btn.Label.color = text;
+        if (btn.Arrow) btn.Arrow.color = text;
         if (btn.Icon) btn.Icon.color = text;
     }
 
@@ -355,6 +381,117 @@ internal static class Ui
     }
 }
 
+/// <summary>
+/// A dropdown over the panel. It stays inside the window (a pinned panel gives control back to the game on a click
+/// outside it), opens upward when there is more room there, and scrolls when it is longer than the room it has.
+/// </summary>
+internal sealed class DropMenu
+{
+    private readonly GameObject _root;
+
+    public DropMenu(RectTransform window, RectTransform anchor, float width, float k, Action<RectTransform> fill, Action close)
+    {
+        // Covers the window, so a click anywhere else only closes the menu.
+        var root = Ui.Rect("Menu", window);
+        _root = root.gameObject;
+        _root.AddComponent<LayoutElement>().ignoreLayout = true;
+        Ui.Stretch(root);
+        root.SetAsLastSibling();
+        // A sibling of the box, not its parent: a click on the box itself would reach a parent's button and close the menu.
+        var cover = Ui.Rect("Back", root);
+        Ui.Stretch(cover);
+        Ui.Fill(cover, new Color(0, 0, 0, 0.001f));
+        var back = cover.gameObject.AddComponent<Button>();
+        back.transition = Selectable.Transition.None;
+        back.navigation = new Navigation { mode = Navigation.Mode.None };
+        back.onClick.AddListener(() => close());
+
+        float margin = 8 * k, gap = 3 * k, inset = 4 * k;
+        var win = window.rect;
+        width = Mathf.Min(width, win.width - 2 * margin);
+
+        var box = Ui.Rect("Box", root);
+        box.anchorMin = box.anchorMax = new Vector2(0, 1);
+        box.pivot = new Vector2(0, 1);
+        box.sizeDelta = new Vector2(width, win.height);
+        Ui.Box(box, Theme.Raised, Theme.Accent);
+        var host = Ui.Rect("Scroll", box);
+        Ui.Stretch(host, inset, inset, inset, inset);
+        var scroll = Ui.Scroll(host, out var content);
+        Ui.Column(content, 2 * k, new RectOffset((int)(4 * k), (int)(4 * k), (int)(2 * k), (int)(4 * k)));
+        fill(content);
+        Canvas.ForceUpdateCanvases();
+        LayoutRebuilder.ForceRebuildLayoutImmediate(content);
+
+        // The button's edges measured from the window's top left corner, y down.
+        var corners = new Vector3[4];
+        anchor.GetWorldCorners(corners); // bottom left, top left, top right, bottom right
+        var topRight = window.InverseTransformPoint(corners[2]);
+        var bottomRight = window.InverseTransformPoint(corners[3]);
+        float right = topRight.x - win.xMin, top = win.yMax - topRight.y, bottom = win.yMax - bottomRight.y;
+
+        float want = LayoutUtility.GetPreferredHeight(content) + 2 * inset;
+        float below = win.height - bottom - gap - margin, above = top - gap - margin;
+        bool down = want <= below || below >= above;
+        float height = Mathf.Max(40 * k, Mathf.Min(want, down ? below : above));
+        float x = Mathf.Clamp(right - width, margin, Mathf.Max(margin, win.width - margin - width));
+        float y = down ? bottom + gap : top - gap - height;
+        box.sizeDelta = new Vector2(width, height);
+        box.anchoredPosition = new Vector2(x, -y);
+        scroll.verticalNormalizedPosition = 1f;
+    }
+
+    public void Destroy()
+    {
+        if (!_root) return;
+        _root.SetActive(false); // gone this frame; Destroy only takes effect at its end
+        UnityEngine.Object.Destroy(_root);
+    }
+}
+
+/// <summary>A bar painted with a range of colours; press or drag along it to pick a value from 0 to 1.</summary>
+internal sealed class ColourBar : MonoBehaviour, IPointerDownHandler, IDragHandler
+{
+    private const int Steps = 64;
+    public Action<float> Changed;
+    private Texture2D _paint;
+    private RectTransform _knob;
+
+    public static ColourBar Make(Transform parent, float height)
+    {
+        var rt = Ui.Rect("ColourBar", parent);
+        Ui.Layout(rt, flexW: 1, minH: height, prefH: height);
+        var bar = rt.gameObject.AddComponent<ColourBar>();
+        bar._paint = new Texture2D(Steps, 1, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+        rt.gameObject.AddComponent<RawImage>().texture = bar._paint;
+        bar._knob = Ui.Rect("Knob", rt);
+        bar._knob.sizeDelta = new Vector2(5, 6);
+        Ui.Box(bar._knob, Color.white, Color.black).raycastTarget = false;
+        return bar;
+    }
+
+    public void Show(float value, Func<float, Color> at)
+    {
+        for (int i = 0; i < Steps; i++) _paint.SetPixel(i, 0, at(i / (Steps - 1f)));
+        _paint.Apply();
+        _knob.anchorMin = new Vector2(value, 0);
+        _knob.anchorMax = new Vector2(value, 1);
+        _knob.anchoredPosition = Vector2.zero;
+    }
+
+    public void OnPointerDown(PointerEventData e) => Pick(e);
+    public void OnDrag(PointerEventData e) => Pick(e);
+
+    private void Pick(PointerEventData e)
+    {
+        var rt = (RectTransform)transform;
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(rt, e.position, e.pressEventCamera, out var p)) return;
+        Changed?.Invoke(Mathf.InverseLerp(rt.rect.xMin, rt.rect.xMax, p.x));
+    }
+
+    private void OnDestroy() => Destroy(_paint);
+}
+
 /// <summary>Moves a target RectTransform while dragging this element.</summary>
 internal sealed class DragMover : MonoBehaviour, IBeginDragHandler, IDragHandler
 {
@@ -372,21 +509,58 @@ internal sealed class DragMover : MonoBehaviour, IBeginDragHandler, IDragHandler
     }
 }
 
-/// <summary>Resizes a top-left-pivoted RectTransform while dragging this element.</summary>
-internal sealed class DragResizer : MonoBehaviour, IDragHandler
+/// <summary>
+/// Resizes a top-left-pivoted window from one of its corners; the opposite corner stays put. Works from where the drag
+/// began, so the corner stays under the mouse at any panel size and after hitting a limit.
+/// </summary>
+internal sealed class DragResizer : MonoBehaviour, IBeginDragHandler, IDragHandler, IEndDragHandler
 {
     public RectTransform Target;
+    public bool Left, Top;
     public Vector2 Min = new Vector2(560, 420);
-    public Action Changed;
+    public Action Started, Ended;
+
+    private Vector2 _from, _size, _pos;
+    private bool _dragging;
+
+    private bool Point(PointerEventData e, Vector2 screen, out Vector2 p) =>
+        RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)Target.parent, screen, e.pressEventCamera, out p);
+
+    public void OnBeginDrag(PointerEventData e)
+    {
+        if (!Point(e, e.pressPosition, out _from)) return;
+        _size = Target.sizeDelta;
+        _pos = Target.anchoredPosition;
+        _dragging = true;
+        Started?.Invoke();
+    }
 
     public void OnDrag(PointerEventData e)
     {
-        var canvas = Target.GetComponentInParent<Canvas>()?.rootCanvas;
-        float scale = canvas ? canvas.scaleFactor : 1f;
-        var d = e.delta / scale;
-        var size = Target.sizeDelta + new Vector2(d.x, -d.y);
-        Target.sizeDelta = Vector2.Max(size, Min);
-        Changed?.Invoke();
+        if (!_dragging || !Point(e, e.position, out var p)) return;
+        // The window is drawn at the Size setting, so its own units are not the mouse's.
+        float s = Target.localScale.x;
+        var d = (p - _from) / s;
+        var half = ((RectTransform)Target.parent).rect.size / 2f;
+        float right = _pos.x + _size.x * s, bottom = _pos.y - _size.y * s;
+        float maxW = (Left ? right + half.x : half.x - _pos.x) / s;
+        float maxH = (Top ? half.y - bottom : _pos.y + half.y) / s;
+        float w = Mathf.Max(Min.x, Mathf.Min(_size.x + (Left ? -d.x : d.x), maxW));
+        float h = Mathf.Max(Min.y, Mathf.Min(_size.y + (Top ? d.y : -d.y), maxH));
+        Target.sizeDelta = new Vector2(w, h);
+        Target.anchoredPosition = new Vector2(Left ? right - w * s : _pos.x, Top ? bottom + h * s : _pos.y);
+    }
+
+    public void OnEndDrag(PointerEventData e) => Stop();
+
+    // Closed in the middle of a drag: no end event comes.
+    private void OnDisable() => Stop();
+
+    private void Stop()
+    {
+        if (!_dragging) return;
+        _dragging = false;
+        Ended?.Invoke();
     }
 }
 

@@ -11,8 +11,12 @@ It covers single player, listen hosts, joining players and Windows dedicated ser
 
 ## The panel
 
-- **F6** opens and closes it. **Esc** closes it (or closes a popup or the settings first).
-- Settings (sliders icon): colours (six palettes or your own), **Size** 0.6x to 1.25x, **Opacity** 100% to 40%
+- **F6** opens and closes it. **Esc** closes an open menu first, then the settings, then the panel. The panel also closes
+  when you leave the game for the main menu.
+- Drag any corner to resize it.
+- Bottom right, under SEND: the AI menu (**MY PC / HOST PC** after joining a game, model, thinking effort) and
+  **WRITES: ASK / AUTO**.
+- Settings (sliders icon) are a full page with sections: colours (six palettes or your own), **Size** 60% to 160%, **Opacity** 100% to 30%
   (backgrounds only; text stays solid), tool steps, alert sounds and notices, suit edit and share, read folders.
 - **PIN** in the header keeps the panel on screen while you walk, look and use tools:
   - hold Left Alt (the game's Mouse Control key, so a rebind follows it) and click the panel to use it;
@@ -28,7 +32,7 @@ It covers single player, listen hosts, joining players and Windows dedicated ser
   (`Sessions.TempIdleMinutes`, 60) your next message clears the chat first and keeps its title, because going back to a long
   one bills the whole conversation again. The old messages can't be restored. A temp chat is deleted `Sessions.TempDeleteHours` (24) after its last use, with its Claude
   transcript; the open one never is.
-  - **TEMP / KEPT** in the header shows the open chat's state; press it to keep the chat or make it temporary. Renaming keeps it.
+  - **TEMP / KEEP** inside the session button shows the open chat's state; click the word to switch it. Renaming keeps it too.
   - When the open temp chat is stale, a notice above the input says that your next message clears it.
     **CONTINUE THIS ONE** carries on with it instead.
   - **Continue small chats after a break** (on): chats under `Sessions.TempMinTokens` (40000) continue instead of being cleared.

@@ -42,7 +42,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private int _lastApprovals;
     private readonly HashSet<ulong> _accessToasted = new HashSet<ulong>();
 
-    private enum Popup { None, Sessions, Models, Effort, Players }
+    private enum Popup { None, Sessions, Players }
     private Popup _popup;
     private SessionInfo _renaming, _confirmDelete;
     private ulong _confirmForget;
@@ -58,18 +58,26 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     {
         public RectTransform Bar;
         public Image Fill;
-        public TextMeshProUGUI Detail;
+        public TextMeshProUGUI Label, Detail;
+        public LayoutElement Holder, DetailLayout;
+        public string Full = "", Short = ""; // with and without the reset time or token count
     }
+    private string _metersKey;
+    private bool _resizing;
     private Meter _five, _seven, _context;
     private Ui.Btn _pinBtn;
-    private Ui.Btn _sessionBtn, _newBtn, _tempBtn, _modelBtn, _effortBtn, _writesBtn, _sendBtn, _modeBtn, _playersBtn, _icBtn, _gearBtn, _stormBtn;
+    private Ui.Btn _sessionBtn, _tempBtn, _newBtn, _aiBtn, _writesBtn, _sendBtn, _icBtn, _gearBtn, _stormBtn;
     private string _stormLine; // answer to a STORM press, shown in the status line for a while
     private float _stormLineUntil;
     private int _playersVersion = -1;
     private string _sessionsKey = "";
     private ScrollRect _chatScroll, _listScroll;
     private RectTransform _chatContent, _listContent, _chatBox;
-    private RectTransform _settingsPane, _settingsContent;
+    private RectTransform _settingsPane, _settingsNav, _settingsContent, _usageRow, _inputRow, _nextGroup;
+    private ScrollRect _settingsScroll;
+    private string _section = "PANEL"; // the settings section on show
+    private DropMenu _menu;
+    private Ui.Btn _menuOwner; // lit while its menu is open
     private IcView _icView;
     private TextMeshProUGUI _emptyHint;
     private RectTransform _staleBar;
@@ -169,7 +177,16 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Guard("suit tools", SuitMcp.Pump);
         Guard("gateway pipes", GatewayPipe.Pump);
 
-        if (_built && !_canvasGo) { _built = false; _open = false; _views.Clear(); _viewSession = null; _accessVersion = -1; }
+        if (_built && !_canvasGo)
+        {
+            _built = false;
+            if (_open) Close();
+            _views.Clear();
+            _viewSession = null;
+            _accessVersion = -1;
+        }
+        // Back at the main menu, or the server connection is gone: nothing left for the panel to work on.
+        if (_open && !InWorld()) Close();
         if (_built && Theme.Refresh()) Guard("palette", Rebuild);
         if (!_built && InGame()) TryBuild();
 
@@ -230,7 +247,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     {
         if (!_open || !_built) return;
         int chars = TableChars();
-        if (chars != _tableChars)
+        // Laying out every table again is slow, so it waits until the mouse lets go of the window's corner.
+        if (chars != _tableChars && !_resizing)
         {
             _tableChars = chars;
             foreach (var v in _views.Values) v.Version = -1; // tables re-laid out for the new width
@@ -252,6 +270,17 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private static bool InGame()
     {
         try { return GameManager.GameState == Assets.Scripts.GridSystem.GameState.Running; }
+        catch { return false; }
+    }
+
+    /// <summary>In a loaded game, paused or not. False at the main menu and on loading screens.</summary>
+    private static bool InWorld()
+    {
+        try
+        {
+            var state = GameManager.GameState;
+            return state == Assets.Scripts.GridSystem.GameState.Running || state == Assets.Scripts.GridSystem.GameState.Paused;
+        }
         catch { return false; }
     }
 
@@ -305,9 +334,10 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     {
         var p = Instance;
         if (p == null || !p.HasFocus) return false;
+        if (p._menu != null) { p.CloseMenu(); return true; }
         if (SelectableText.HasSelection) { SelectableText.ClearActive(); return true; }
-        if (p._popup != Popup.None) { p.SetPopup(Popup.None); return true; }
-        if (p._settingsOpen) { p.SetSettings(false); return true; }
+        if (p._popup != Popup.None) { p.SetPopup(Popup.None); p.FocusInput(); return true; }
+        if (p._settingsOpen) { p.SetSettings(false); p.FocusInput(); return true; }
         if (Pinned) { p.Unfocus(); return true; }
         p.Close();
         return true;
@@ -317,6 +347,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     {
         if (!_built && !TryBuild()) { Log.Warn("Panel could not be built yet."); return; }
         _open = true;
+        _resizing = false;
         _focused = true;
         _clickOutside = false;
         _anim = 0f;
@@ -339,6 +370,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _focused = false;
         if (_group) _group.blocksRaycasts = true;
         SetPopup(Popup.None);
+        if (_settingsOpen) SetSettings(false); // F6 opens on the chat
         SelectableText.ClearActive();
         if (_window) _window.gameObject.SetActive(false);
         try
@@ -452,7 +484,9 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     /// <summary>A new palette: build everything again with the new colours, keeping what was open.</summary>
     private void Rebuild()
     {
-        bool wasOpen = _open;
+        bool wasOpen = _open, wasFocused = _focused, wasSettings = _settingsOpen;
+        float scroll = wasSettings && _settingsScroll ? _settingsScroll.verticalNormalizedPosition : 1f;
+        var typed = _input ? _input.text : "";
         if (_open) Close();
         if (_window) { _savedPos = _window.anchoredPosition; _savedSize = _window.sizeDelta; }
         if (_canvasGo) DestroyImmediate(_canvasGo);
@@ -462,7 +496,22 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _viewSession = null;
         _accessVersion = -1;
         if (!TryBuild()) return;
-        if (wasOpen) Open();
+        _input.text = typed;
+        if (!wasOpen) return;
+        Open();
+        // A colour or opacity pick should look like a change, not like the panel closing and opening again.
+        _anim = 1f;
+        _group.alpha = 1f;
+        _window.localScale = Vector3.one * Scale;
+        if (wasSettings)
+        {
+            SetSettings(true);
+            _settingsDirty = false;
+            RebuildSettings();
+            Canvas.ForceUpdateCanvases();
+            _settingsScroll.verticalNormalizedPosition = scroll;
+        }
+        if (!wasFocused) Unfocus();
     }
 
     private void Build()
@@ -530,7 +579,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         BuildStale(k);
         BuildInput(k);
         BuildUsage(k);
-        BuildResizeHandle(k);
+        BuildResizeHandles(k);
 
         _window.gameObject.SetActive(false);
         _settingsDirty = true;
@@ -569,39 +618,35 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _sessionBtn = Chip(bar, "", () => SetPopup(_popup == Popup.Sessions ? Popup.None : Popup.Sessions), Ui.Tone.Normal, "Session");
         _sessionBtn.Label.overflowMode = TextOverflowModes.Ellipsis;
         _sessionBtn.Layout.flexibleWidth = 0.0001f;
+        Ui.AddArrow(_sessionBtn, k);
 
-        _newBtn = Chip(bar, "+ NEW", () => { _ai.NewSession(); SetPopup(Popup.None); FocusInput(); }, Ui.Tone.Accent, "New");
-        _newBtn.FitWidth(10 * k);
-
-        _tempBtn = Chip(bar, "TEMP", () => { var s = _ai.Active; if (s != null) _ai.SetTemp(s, !s.Temp); }, Ui.Tone.Normal, "Temp");
+        // A small button of its own at the left of the session button: a click on the word switches the open chat.
+        _tempBtn = Ui.Button(_sessionBtn.Button.transform, "", () =>
+        {
+            var s = _ai.Active;
+            if (s != null) _ai.SetTemp(s, !s.Temp);
+        }, Ui.Tone.Warn, GameStyle.SmallSize * 0.8f, name: "Temp");
+        var tempRt = (RectTransform)_tempBtn.Button.transform;
+        tempRt.anchorMin = new Vector2(0, 0);
+        tempRt.anchorMax = new Vector2(0, 1);
+        tempRt.pivot = new Vector2(0, 0.5f);
+        tempRt.anchoredPosition = new Vector2(3 * k, 0);
         _tempBtn.Button.gameObject.SetActive(false);
+
+        _newBtn = Chip(bar, "+ NEW", () => { _ai.NewSession(); SetPopup(Popup.None); SetSettings(false); FocusInput(); }, Ui.Tone.Accent, "New");
+        _newBtn.FitWidth(10 * k);
 
         var spacer = Ui.Rect("Spacer", bar);
         Ui.Layout(spacer, flexW: 1, minW: 6 * k);
 
-        _playersBtn = Chip(bar, "PLAYERS", () => SetPopup(_popup == Popup.Players ? Popup.None : Popup.Players), Ui.Tone.Normal, "Players");
-        _playersBtn.Button.gameObject.SetActive(false);
-
-        _modeBtn = Chip(bar, "MY PC", () =>
-        {
-            _remote?.SetUseHost(!SuitAiConfig.UseHostClaude);
-            _dirty = true;
-            _forceScroll = true;
-        }, Ui.Tone.Normal, "Mode");
-        _modeBtn.Button.gameObject.SetActive(false);
-
-        _modelBtn = Chip(bar, "", () => SetPopup(_popup == Popup.Models ? Popup.None : Popup.Models), Ui.Tone.Normal, "Model");
-        _effortBtn = Chip(bar, "", () => SetPopup(_popup == Popup.Effort ? Popup.None : Popup.Effort), Ui.Tone.Normal, "Effort");
         _stormBtn = Chip(bar, "STORM", () => StormCheck.Start(true), Ui.Tone.Normal, "Storm");
         _stormBtn.FitWidth(10 * k);
-        _icBtn = Chip(bar, "IC", () => SetIc(!_icOpen), Ui.Tone.Normal, "IC");
+        _icBtn = Chip(bar, "IC", () => SetIc(_settingsOpen || !_icOpen), Ui.Tone.Normal, "IC");
         _icBtn.FitWidth(12 * k, 52 * k);
-        _writesBtn = Chip(bar, "WRITES: ASK", () => _ai.AutoApprove = !_ai.AutoApprove, Ui.Tone.Normal, "Writes");
-
         _pinBtn = Chip(bar, "PIN", TogglePin, Ui.Tone.Normal, "Pin");
         _pinBtn.FitWidth(10 * k, 44 * k);
 
-        _gearBtn = Ui.IconButton(bar, Sprites.Sliders, () => SetSettings(!_settingsOpen), h, Ui.Tone.Normal, "Settings");
+        _gearBtn = Ui.IconButton(bar, Sprites.Sliders, () => { SetSettings(!_settingsOpen); FocusInput(); }, h, Ui.Tone.Normal, "Settings");
         var close = Ui.IconButton(bar, Sprites.Cross, Close, h, Ui.Tone.Ghost, "Close");
         _ = close;
     }
@@ -681,20 +726,35 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Ui.Column(_listContent, 6 * k, new RectOffset((int)(10 * k), (int)(14 * k), (int)(10 * k), (int)(10 * k)));
         listHost.gameObject.SetActive(false);
 
-        // Settings pane, then the IC view, to the right of the chat.
+        // The settings page takes the whole body while open: sections on the left, the chosen one on the right.
         _settingsPane = Ui.Rect("Settings", body);
         Ui.Box(_settingsPane, Theme.Pane(Theme.Raised), Theme.Line);
-        Ui.Layout(_settingsPane, minW: 260 * k, prefW: 300 * k, flexW: 0);
+        Ui.Layout(_settingsPane, flexW: 1);
+        float navW = 150 * k;
+        _settingsNav = Ui.Rect("Sections", _settingsPane);
+        _settingsNav.anchorMin = new Vector2(0, 0);
+        _settingsNav.anchorMax = new Vector2(0, 1);
+        _settingsNav.pivot = new Vector2(0, 0.5f);
+        _settingsNav.sizeDelta = new Vector2(navW, 0);
+        _settingsNav.anchoredPosition = Vector2.zero;
+        Ui.Column(_settingsNav, 2 * k, new RectOffset((int)(4 * k), (int)(4 * k), (int)(8 * k), (int)(8 * k)));
+        var navLine = Ui.Rect("NavLine", _settingsPane);
+        navLine.anchorMin = new Vector2(0, 0);
+        navLine.anchorMax = new Vector2(0, 1);
+        navLine.sizeDelta = new Vector2(1, 0);
+        navLine.anchoredPosition = new Vector2(navW, 0);
+        Ui.Fill(navLine, Theme.Line).raycastTarget = false;
         var sHost = Ui.Rect("Scroll", _settingsPane);
-        Ui.Stretch(sHost, 2, 2, 2, 2);
-        Ui.Scroll(sHost, out _settingsContent);
-        Ui.Column(_settingsContent, 2 * k, new RectOffset((int)(12 * k), (int)(14 * k), (int)(10 * k), (int)(10 * k)));
+        Ui.Stretch(sHost, navW + 2, 2, 2, 2);
+        _settingsScroll = Ui.Scroll(sHost, out _settingsContent);
+        Ui.Column(_settingsContent, 2 * k, new RectOffset((int)(18 * k), (int)(18 * k), (int)(10 * k), (int)(10 * k)));
         _settingsPane.gameObject.SetActive(_settingsOpen);
+        _chatBox.gameObject.SetActive(!_settingsOpen);
 
         _icView = new IcView(body, k);
         if (SuitAiConfig.IcWidth.Value > 0) _icView.Width = SuitAiConfig.IcWidth.Value;
         BuildIcSplitter(body, k);
-        _icView.SetVisible(_icOpen);
+        _icView.SetVisible(_icOpen && !_settingsOpen);
         _icView.Sync(_ai.Active);
     }
 
@@ -724,9 +784,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         s.GetWidth = () => _icView.Width;
         s.SetWidth = w =>
         {
-            // Keep the chat at its minimum width; leave room for the settings pane if it is open.
+            // Keep the chat at its minimum width.
             float max = body.rect.width - ChatMinW * k - 8 * k;
-            if (_settingsOpen && _settingsPane) max -= _settingsPane.rect.width + 8 * k;
             _icView.Width = Mathf.Clamp(w, _icView.MinWidth, Mathf.Max(_icView.MinWidth, max));
         };
         s.Done = () => SuitAiConfig.IcWidth.Value = Mathf.Round(_icView.Width);
@@ -749,6 +808,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private void BuildInput(float k)
     {
         var row = Ui.Rect("InputRow", _window);
+        _inputRow = row;
         Ui.Row(row, 8 * k);
         float h = GameStyle.BodySize * 3.2f;
         Ui.Layout(row, minH: h, prefH: h, flexH: 0);
@@ -777,12 +837,24 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private void BuildUsage(float k)
     {
         var row = Ui.Rect("Usage", _window);
-        Ui.Row(row, 22 * k, expandHeight: false);
-        float h = GameStyle.SmallSize * 1.3f;
-        Ui.Layout(row, minH: h, prefH: h, flexH: 0);
+        Ui.Row(row, 14 * k, expandHeight: false);
+        Ui.Layout(row, minH: ChipH, prefH: ChipH, flexH: 0);
+        _usageRow = row;
         _five = UsageMeter(row, "5H", k);
         _seven = UsageMeter(row, "7D", k);
         _context = UsageMeter(row, "CTX", k);
+
+        var spacer = Ui.Rect("Spacer", row);
+        Ui.Layout(spacer, flexW: 1);
+
+        // What applies to the next message sits under SEND: which PC, model and effort, and whether writes ask first.
+        var right = Ui.Rect("Next", row);
+        _nextGroup = right;
+        Ui.Row(right, 6 * k, expandHeight: false);
+        _aiBtn = Chip(right, "", OpenAiMenu, Ui.Tone.Normal, "Ai");
+        _aiBtn.Label.overflowMode = TextOverflowModes.Ellipsis;
+        Ui.AddArrow(_aiBtn, k);
+        _writesBtn = Chip(right, "WRITES: ASK", () => _ai.AutoApprove = !_ai.AutoApprove, Ui.Tone.Normal, "Writes");
     }
 
     // Label, a thin bar, and the percentage with its reset time or token count.
@@ -790,14 +862,14 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     {
         var group = Ui.Rect(label + "Meter", row);
         Ui.Row(group, 6 * k, expandHeight: false);
-        Ui.Layout(group, flexW: 1, minH: GameStyle.SmallSize * 1.3f, prefH: GameStyle.SmallSize * 1.3f);
+        Ui.Layout(group, flexW: 0, minH: GameStyle.SmallSize * 1.3f, prefH: GameStyle.SmallSize * 1.3f);
 
         var l = Ui.Text(group, label, GameStyle.SmallSize * 0.8f, Theme.Dim, TextAlignmentOptions.MidlineLeft, false, "Label");
         l.characterSpacing = 4f;
         Ui.Layout(l, minW: l.preferredWidth + 2, prefW: l.preferredWidth + 2);
 
         var holder = Ui.Rect("BarHolder", group);
-        Ui.Layout(holder, minW: 40 * k, prefW: 90 * k, flexW: 0.3f, prefH: GameStyle.SmallSize * 1.3f);
+        var holderLayout = Ui.Layout(holder, minW: 30 * k, prefW: 56 * k, prefH: GameStyle.SmallSize * 1.3f);
         var bar = Ui.Rect("Bar", holder);
         bar.anchorMin = new Vector2(0, 0.5f);
         bar.anchorMax = new Vector2(1, 0.5f);
@@ -811,10 +883,10 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         var fill = Ui.Fill(f, Theme.Accent);
 
         var detail = Ui.Text(group, "no data yet", GameStyle.SmallSize * 0.8f, Theme.Dim, TextAlignmentOptions.MidlineLeft, false, "Detail");
-        Ui.Layout(detail, minW: 60 * k, prefW: 170 * k, flexW: 1);
+        var detailLayout = Ui.Layout(detail, prefW: 60 * k);
         detail.overflowMode = TextOverflowModes.Ellipsis;
 
-        return new Meter { Bar = bar, Fill = fill, Detail = detail };
+        return new Meter { Bar = bar, Fill = fill, Label = l, Detail = detail, Holder = holderLayout, DetailLayout = detailLayout };
     }
 
     /// <summary>u = fraction used (0..1), or null for no data.</summary>
@@ -823,7 +895,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         if (u == null)
         {
             m.Fill.enabled = false;
-            m.Detail.text = detail ?? "no data yet";
+            m.Full = detail ?? "no data yet";
+            m.Short = "-";
             return;
         }
         float v = Mathf.Clamp01(u.Value);
@@ -833,8 +906,30 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         m.Fill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(shown), 1);
         m.Fill.color = v < 0.6f ? Theme.Accent : v < 0.85f ? Theme.Warn : Theme.Danger;
         var pct = Mathf.RoundToInt(v * 100f) + "%";
-        var text = string.IsNullOrEmpty(detail) ? pct : $"<color={Theme.Hex(Theme.Text)}>{pct}</color>  ·  {detail}";
-        if (m.Detail.text != text) m.Detail.text = text;
+        m.Short = $"<color={Theme.Hex(Theme.Text)}>{pct}</color>";
+        m.Full = string.IsNullOrEmpty(detail) ? m.Short : $"{m.Short}  ·  {detail}";
+    }
+
+    /// <summary>Shows the reset times and token count while they fit beside the buttons; only the percentages when not.</summary>
+    private void FitMeters()
+    {
+        float k = _k, bar = 56 * k, gap = 14 * k;
+        float room = _usageRow.rect.width - _aiBtn.FitWant - _writesBtn.Layout.preferredWidth - 6 * k - 4 * gap;
+        var key = $"{Mathf.RoundToInt(room)}|{_five.Full}|{_seven.Full}|{_context.Full}";
+        if (key == _metersKey) return;
+        _metersKey = key;
+        var meters = new[] { _five, _seven, _context };
+        float full = 0f;
+        foreach (var m in meters) full += m.Label.preferredWidth + bar + 12 * k + m.Detail.GetPreferredValues(m.Full).x + 2;
+        bool small = full > room;
+        foreach (var m in meters)
+        {
+            var text = small ? m.Short : m.Full;
+            float w = m.Detail.GetPreferredValues(text).x + 2;
+            m.Detail.text = text;
+            m.DetailLayout.minWidth = m.DetailLayout.preferredWidth = w;
+            m.Holder.preferredWidth = small ? 30 * k : bar;
+        }
     }
 
     private TMP_InputField MakeInputField(Transform parent, bool multiLine, string placeholder)
@@ -932,21 +1027,39 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         return field;
     }
 
-    private void BuildResizeHandle(float k)
+    // Every corner resizes. Each has two strips along the edges, as wide as the window's padding, so they never cover a button.
+    private void BuildResizeHandles(float k)
     {
-        var handle = Ui.Rect("Resize", _window);
-        var le = handle.gameObject.AddComponent<LayoutElement>();
-        le.ignoreLayout = true;
-        handle.anchorMin = handle.anchorMax = new Vector2(1, 0);
-        handle.pivot = new Vector2(1, 0);
-        handle.sizeDelta = new Vector2(18 * k, 18 * k);
-        handle.anchoredPosition = new Vector2(0, 0);
-        var img = handle.gameObject.AddComponent<Image>();
-        img.color = new Color(0, 0, 0, 0.001f);
-        var r = handle.gameObject.AddComponent<DragResizer>();
-        r.Target = _window;
-        r.Min = new Vector2(640, 420);
-        r.Changed = () => { ClampWindow(); _savedSize = _window.sizeDelta; };
+        foreach (var left in new[] { true, false })
+        foreach (var top in new[] { true, false })
+        {
+            Strip(left, top, new Vector2(28 * k, 10 * k));
+            Strip(left, top, new Vector2(14 * k, 28 * k));
+        }
+
+        void Strip(bool left, bool top, Vector2 size)
+        {
+            var handle = Ui.Rect("Resize", _window);
+            handle.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            handle.anchorMin = handle.anchorMax = handle.pivot = new Vector2(left ? 0 : 1, top ? 1 : 0);
+            handle.sizeDelta = size;
+            handle.anchoredPosition = Vector2.zero;
+            Ui.Fill(handle, new Color(0, 0, 0, 0.001f));
+            var r = handle.gameObject.AddComponent<DragResizer>();
+            r.Target = _window;
+            r.Left = left;
+            r.Top = top;
+            r.Min = new Vector2(640, 420);
+            r.Started = () => _resizing = true;
+            r.Ended = () =>
+            {
+                _resizing = false;
+                if (!_window) return;
+                ClampWindow();
+                _savedSize = _window.sizeDelta;
+                _savedPos = _window.anchoredPosition;
+            };
+        }
     }
 
     private static void StripGameScripts(GameObject go)
@@ -979,55 +1092,47 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _status.color = _ai.PendingApprovals > 0 ? Theme.Warn : Theme.Dim;
 
         bool joined = _remote != null;
-        if (_modeBtn.Button.gameObject.activeSelf != joined) _modeBtn.Button.gameObject.SetActive(joined);
-        if (joined)
-        {
-            bool host = SuitAiConfig.UseHostClaude;
-            _modeBtn.SetText(host ? "HOST PC" : "MY PC");
-            _modeBtn.FitWidth(10 * _k);
-            _modeBtn.SetTone(host ? Ui.Tone.Selected : Ui.Tone.Normal);
-        }
-        bool hosting = SuitAiNet.IsHost && !joined;
-        if (_playersBtn.Button.gameObject.activeSelf != hosting) _playersBtn.Button.gameObject.SetActive(hosting);
-        if (hosting)
-        {
-            int asking = SuitAiAccess.Waiting.Count();
-            _playersBtn.SetText(asking > 0 ? $"PLAYERS <color={Theme.Hex(Theme.Warn)}>{asking}</color>" : "PLAYERS");
-            _playersBtn.FitWidth(10 * _k);
-            _playersBtn.SetTone(_popup == Popup.Players ? Ui.Tone.Selected : asking > 0 ? Ui.Tone.Warn : Ui.Tone.Normal);
-        }
 
         var name = _ai.Active?.Name ?? "No session";
         if (name.Length > 34) name = name.Substring(0, 33) + "…";
-        _sessionBtn.SetText($"{Ui.Escape(name)}  {Down}");
+        bool stale = OpenChatTemp && _ai.ActiveStale;
+        // Hidden for players who don't use temp sessions.
+        bool showTemp = OpenChatTemp;
+        bool shown = _tempBtn.Button.gameObject.activeSelf;
+        if (shown != showTemp) _tempBtn.Button.gameObject.SetActive(showTemp);
+        if (showTemp)
+        {
+            var word = _ai.Active.Temp ? "TEMP" : "KEEP";
+            if (!shown || _tempBtn.Label.text != word)
+            {
+                _tempBtn.SetText(word);
+                _tempBtn.FitWidth(6 * _k);
+            }
+            _tempBtn.SetTone(_ai.Active.Temp ? Ui.Tone.Warn : Ui.Tone.Accent);
+            ((RectTransform)_tempBtn.Button.transform).sizeDelta = new Vector2(_tempBtn.Layout.preferredWidth, -6 * _k);
+        }
+        _sessionBtn.PadLeft = showTemp ? _tempBtn.Layout.preferredWidth : 0f;
+        _sessionBtn.SetText(Ui.Escape(name));
         _sessionBtn.FitWidth(10 * _k);
-        _sessionBtn.Layout.minWidth = 60 * _k;
+        _sessionBtn.Layout.minWidth = 60 * _k + _sessionBtn.PadLeft;
         _sessionBtn.SetTone(_popup == Popup.Sessions ? Ui.Tone.Selected : Ui.Tone.Normal);
         _newBtn.SetInteractable(!_ai.Busy);
 
-        // Hidden for players who don't use temp sessions.
-        var active = _ai.Active;
-        bool showTemp = !string.IsNullOrEmpty(active?.Id) && (active.Temp || SuitAiConfig.TempByDefault.Value);
-        if (_tempBtn.Button.gameObject.activeSelf != showTemp) _tempBtn.Button.gameObject.SetActive(showTemp);
-        bool stale = showTemp && _ai.ActiveStale;
-        if (_staleBar.gameObject.activeSelf != stale) _staleBar.gameObject.SetActive(stale);
-        if (showTemp)
-        {
-            var tempText = active.Temp ? $"{(stale ? "STALE" : "TEMP")}  <color={Theme.Hex(Theme.Dim)}>KEEP</color>" : "KEPT";
-            if (_tempBtn.Label.text != tempText) { _tempBtn.SetText(tempText); _tempBtn.FitWidth(10 * _k); }
-            _tempBtn.SetTone(active.Temp ? Ui.Tone.Warn : Ui.Tone.Normal);
-        }
+        bool showStale = stale && ChatShown;
+        if (_staleBar.gameObject.activeSelf != showStale) _staleBar.gameObject.SetActive(showStale);
 
         var alias = _ai.Active?.Model ?? SuitAiConfig.DefaultModel.Value;
         var effort = _ai.Active != null ? _ai.Active.Effort : SuitAiConfig.DefaultEffort.Value;
-        var modelText = $"{SuitAiController.LabelFor(alias).ToUpperInvariant()}  {Down}";
-        if (_modelBtn.Label.text != modelText) { _modelBtn.SetText(modelText); _modelBtn.FitWidth(10 * _k); }
-        _modelBtn.SetTone(_popup == Popup.Models ? Ui.Tone.Selected : Ui.Tone.Normal);
-        _modelBtn.SetInteractable(!_ai.Busy);
-        var effortText = $"{SuitAiController.EffortLabel(effort).ToUpperInvariant()}  {Down}";
-        if (_effortBtn.Label.text != effortText) { _effortBtn.SetText(effortText); _effortBtn.FitWidth(10 * _k); }
-        _effortBtn.SetTone(_popup == Popup.Effort ? Ui.Tone.Selected : Ui.Tone.Normal);
-        _effortBtn.SetInteractable(!_ai.Busy);
+        var pc = joined ? (SuitAiConfig.UseHostClaude ? "HOST PC  ·  " : "MY PC  ·  ") : "";
+        var aiText = $"{pc}{SuitAiController.LabelFor(alias).ToUpperInvariant()}  ·  {SuitAiController.EffortLabel(effort).ToUpperInvariant()}";
+        if (_aiBtn.Label.text != aiText)
+        {
+            _aiBtn.SetText(aiText);
+            _aiBtn.FitWidth(10 * _k);
+        }
+        _aiBtn.FitWant = _aiBtn.Layout.preferredWidth;
+        _aiBtn.Layout.minWidth = Mathf.Min(_aiBtn.FitWant, 110 * _k); // long names are cut in a narrow window
+        _aiBtn.SetTone(_menuOwner == _aiBtn ? Ui.Tone.Selected : Ui.Tone.Normal);
 
         var stormText = StormCheck.Chip();
         if (_stormBtn.Label.text != stormText) { _stormBtn.SetText(stormText); _stormBtn.FitWidth(10 * _k); }
@@ -1036,7 +1141,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
         _icBtn.SetText(_icView.TabCount > 0 ? $"IC <color={Theme.Hex(Theme.Dim)}>{_icView.TabCount}</color>" : "IC");
         _icBtn.FitWidth(12 * _k, 52 * _k);
-        _icBtn.SetTone(_icOpen ? Ui.Tone.Selected : _icView.Fresh ? Ui.Tone.Accent : Ui.Tone.Normal);
+        _icBtn.SetTone(_icOpen && !_settingsOpen ? Ui.Tone.Selected : _icView.Fresh ? Ui.Tone.Accent : Ui.Tone.Normal);
 
         bool auto = _ai.AutoApprove;
         _writesBtn.SetText(auto ? "WRITES: AUTO" : "WRITES: ASK");
@@ -1051,9 +1156,20 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         SetUsage(_five, _ai.FiveHour, false);
         SetUsage(_seven, _ai.SevenDay, true);
         SetContext(_ai.Active);
+        FitMeters();
     }
 
-    /// <summary>The MY PC / HOST PC chip already says which Claude is in use, so the header does not repeat it.</summary>
+    /// <summary>The open chat is one the temp switch applies to. False for players who don't use temp sessions.</summary>
+    private bool OpenChatTemp
+    {
+        get
+        {
+            var a = _ai.Active;
+            return !string.IsNullOrEmpty(a?.Id) && (a.Temp || SuitAiConfig.TempByDefault.Value);
+        }
+    }
+
+    /// <summary>The AI button already says which Claude is in use, so the header does not repeat it.</summary>
     private static string HeaderBanner(string banner)
     {
         if (banner == null || banner == "HOST PC" || banner == "MY PC") return null;
@@ -1067,7 +1183,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         var reset = DateTimeOffset.FromUnixTimeSeconds(w.ResetsAt).ToLocalTime();
         bool expired = w.ResetsAt > 0 && reset < DateTimeOffset.Now;
         string when = w.ResetsAt <= 0 ? "" : "resets " + reset.ToString(weekly ? "ddd h:mm tt" : "h:mm tt", CultureInfo.InvariantCulture);
-        SetMeter(m, expired ? 0f : w.Utilization, expired ? "reset" : when);
+        // The window has ended. The next reset time is only known once the AI replies again.
+        SetMeter(m, expired ? 0f : w.Utilization, expired ? "" : when);
     }
 
     private void SetContext(SessionInfo s)
@@ -1242,6 +1359,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
     private void SetPopup(Popup p)
     {
+        CloseMenu();
+        if (p != Popup.None && _settingsOpen) SetSettings(false);
         _popup = p;
         _renaming = null;
         _confirmDelete = null;
@@ -1249,21 +1368,175 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         if (!_built) return;
         _chatScroll.gameObject.SetActive(p == Popup.None);
         _listScroll.gameObject.SetActive(p != Popup.None);
+        ShowChatControls();
         if (p == Popup.None) { _dirty = true; _forceScroll = true; }
         else _listDirty = true;
     }
 
+    /// <summary>
+    /// The message box, SEND, the AI button and WRITES show only with the chat. On the session list or in the settings,
+    /// a message would go to whichever chat happens to be open.
+    /// </summary>
+    private void ShowChatControls()
+    {
+        _inputRow.gameObject.SetActive(ChatShown);
+        _nextGroup.gameObject.SetActive(ChatShown);
+    }
+
+    private bool ChatShown => _popup == Popup.None && !_settingsOpen;
+
     private void SetSettings(bool on)
     {
+        if (_settingsOpen == on) return;
+        CloseMenu();
+        if (on)
+        {
+            SetPopup(Popup.None);
+            SelectableText.ClearActive(); // or the first Esc would only clear a selection nobody can see
+        }
         _settingsOpen = on;
-        if (_settingsPane) _settingsPane.gameObject.SetActive(on);
+        if (!_built || !_settingsPane) return;
+        _settingsPane.gameObject.SetActive(on);
+        _chatBox.gameObject.SetActive(!on);
+        _icView?.SetVisible(_icOpen && !on);
+        ShowChatControls();
         if (on) _settingsDirty = true;
+        else { _dirty = true; _forceScroll = true; }
     }
+
+    // ---------- dropdown menus ----------
+
+    private void OpenMenu(Ui.Btn owner, float width, Action<RectTransform> fill)
+    {
+        CloseMenu();
+        _menu = new DropMenu(_window, (RectTransform)owner.Button.transform, width, _k, fill, CloseMenu);
+        _menuOwner = owner;
+        owner.SetTone(Ui.Tone.Selected);
+    }
+
+    private void CloseMenu()
+    {
+        if (_menu == null) return;
+        _menu.Destroy();
+        _menu = null;
+        if (_menuOwner?.Button) _menuOwner.SetTone(Ui.Tone.Normal);
+        _menuOwner = null;
+        // A text field in the menu does not report losing focus when it is destroyed.
+        try { KeyManager.RemoveInputState(InputStateKey); } catch { }
+    }
+
+    private Ui.Btn MenuItem(RectTransform menu, string text, bool selected, bool enabled, Action pick)
+    {
+        var b = Ui.Button(menu, text, () => { CloseMenu(); pick(); }, selected ? Ui.Tone.Selected : Ui.Tone.Ghost,
+            GameStyle.SmallSize * 0.9f, TextAlignmentOptions.MidlineLeft, "Item");
+        b.Label.overflowMode = TextOverflowModes.Ellipsis;
+        b.Layout.minHeight = b.Layout.preferredHeight = ChipH * 0.92f;
+        if (!enabled) b.SetInteractable(false);
+        else if (!selected) b.Label.color = Theme.Text;
+        return b;
+    }
+
+    /// <summary>Which PC (after joining a game), model and thinking effort, for the open chat.</summary>
+    private void OpenAiMenu() => OpenMenu(_aiBtn, 400 * _k, menu =>
+    {
+        float k = _k;
+        string dim = Theme.Hex(Theme.Dim);
+        bool idle = !_ai.Busy;
+
+        if (_remote != null)
+        {
+            Heading("RUN ON");
+            var row = Segments();
+            bool host = SuitAiConfig.UseHostClaude;
+            Segment(row, "MY PC", !host, true, () => UseHost(false));
+            Segment(row, "HOST PC", host, true, () => UseHost(true));
+        }
+
+        // Only models whose program is installed on this PC. Through the host (HOST PC), the host's Claude models.
+        // Antigravity runs on this PC for the local player only, never through the host.
+        bool local = _ai is SuitAiController c && c.IsLocal;
+        bool claude = !local || SuitAiConfig.ResolveClaudePath() != null;
+        bool agy = local && SuitAiConfig.ResolveAgyPath() != null;
+        Heading("MODEL");
+        if (!claude && !agy)
+            Small("No AI program found on this PC. Install Claude Code (then run claude and type /login), or the Google Antigravity CLI (then run agy once to sign in). Then reopen this menu.");
+        if (!idle) Small("The AI is working. Wait, or press STOP, to change these.");
+        var model = _ai.Active?.Model ?? SuitAiConfig.DefaultModel.Value;
+        if (claude) Models("CLAUDE CODE", SuitAiController.Models);
+        if (agy) Models("ANTIGRAVITY", SuitAiController.AgyModels);
+        if (claude && agy) Small("Changing the model keeps the conversation. Switching between Claude Code and Antigravity starts a new session.");
+
+        Heading("THINKING EFFORT");
+        var efforts = Segments();
+        var cur = _ai.Active != null ? _ai.Active.Effort : SuitAiConfig.DefaultEffort.Value;
+        if (string.IsNullOrEmpty(cur)) cur = null;
+        foreach (var opt in new string[] { null }.Concat(SuitAiController.Efforts))
+        {
+            var value = opt;
+            Segment(efforts, SuitAiController.EffortLabel(value).ToUpperInvariant(), value == cur, idle, () =>
+            {
+                if (_ai.Busy) return;
+                _ai.SetEffort(value);
+                SuitAiConfig.DefaultEffort.Value = value ?? "";
+                FocusInput();
+            });
+        }
+        Small("Higher thinks longer and uses more of your limits." + (SuitAiController.IsAgy(model) ? " Max is the same as Xhigh in Antigravity." : ""));
+
+        void UseHost(bool on)
+        {
+            if (SuitAiConfig.UseHostClaude != on) _remote?.SetUseHost(on);
+            _dirty = true;
+            _forceScroll = true;
+            FocusInput();
+        }
+
+        void Models(string provider, IEnumerable<ModelOption> models)
+        {
+            if (claude && agy) Small(provider);
+            foreach (var m in models)
+            {
+                var alias = m.Alias;
+                MenuItem(menu, m.Label, alias == model, idle, () =>
+                {
+                    if (_ai.Busy) return;
+                    _ai.SetModel(alias);
+                    SuitAiConfig.DefaultModel.Value = alias;
+                    FocusInput();
+                });
+            }
+        }
+
+        void Heading(string title)
+        {
+            var t = Ui.Text(menu, title, GameStyle.SmallSize * 0.75f, Theme.Accent, TextAlignmentOptions.BottomLeft, false, "Heading");
+            t.characterSpacing = 6f;
+            Ui.Layout(t, minH: GameStyle.SmallSize * 1.6f, prefH: GameStyle.SmallSize * 1.6f);
+        }
+
+        void Small(string text) => Ui.Text(menu, text, GameStyle.SmallSize * 0.75f, Theme.Dim);
+
+        RectTransform Segments()
+        {
+            var row = Ui.Rect("Segments", menu);
+            Ui.Row(row, 4 * k, expandHeight: false);
+            Ui.Layout(row, minH: ChipH, prefH: ChipH);
+            return row;
+        }
+
+        void Segment(RectTransform row, string text, bool on, bool enabled, Action pick)
+        {
+            var b = Chip(row, text, () => { CloseMenu(); pick(); }, on ? Ui.Tone.Selected : Ui.Tone.Normal, "Segment");
+            b.FitWidth(7 * k);
+            if (!enabled) b.SetInteractable(false);
+        }
+    });
 
     private void SetIc(bool on)
     {
+        if (on) SetSettings(false);
         _icOpen = on;
-        _icView?.SetVisible(on);
+        _icView?.SetVisible(on && !_settingsOpen);
         // Room for the code: widen the window when the IC view opens, if the screen allows.
         if (on && _window && _window.sizeDelta.x < 1150f)
         {
@@ -1273,134 +1546,136 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         }
     }
 
+    private static readonly string[] Sections = { "PANEL", "SESSIONS", "ALERTS", "VOICE", "SUIT", "MULTIPLAYER", "READ FOLDERS" };
+
     private void RebuildSettings()
     {
         if (!_settingsContent) return;
+        CloseMenu();
+        foreach (Transform c in _settingsNav) Destroy(c.gameObject);
         foreach (Transform c in _settingsContent) Destroy(c.gameObject);
         float k = _k;
 
-        Section("CHAT");
-        Toggle("Tool steps", SuitAiConfig.ShowSteps.Value, v => { SuitAiConfig.ShowSteps.Value = v; _dirty = true; });
-
-        Section("SESSIONS");
-        Toggle("New chats are temporary", SuitAiConfig.TempByDefault.Value, v => { SuitAiConfig.TempByDefault.Value = v; _dirty = true; },
-            $"After {SuitAiConfig.TempIdleMinutes.Value} min without use, your next message clears the old ones in that chat first, which uses less of your limits. Old temp chats are deleted after {SuitAiConfig.TempDeleteHours.Value} h. KEEP in the header, or renaming, keeps one.");
-        Toggle("Continue small chats after a break", SuitAiConfig.TempContinueSmall.Value, v => SuitAiConfig.TempContinueSmall.Value = v,
-            $"Temp chats under {Tokens(SuitAiConfig.TempMinTokens.Value)} tokens continue instead of being cleared.");
-
-        Section("ALERTS");
-        Toggle("Sound when a reply arrives", SuitAiConfig.Sound.Value, v => SuitAiConfig.Sound.Value = v);
-        Cycle("Volume", Mathf.RoundToInt(SuitAiConfig.SoundVolume.Value * 100) + "%", () =>
+        foreach (var name in Sections)
         {
-            float[] steps = { 0.25f, 0.5f, 0.7f, 1f };
-            var cur = SuitAiConfig.SoundVolume.Value;
-            SuitAiConfig.SoundVolume.Value = steps.FirstOrDefault(s => s > cur + 0.01f) is var n && n > 0 ? n : steps[0];
-            AlertSound.Play(AlertSound.Kind.Reply);
-        });
-        Toggle("Notices at top of screen", SuitAiConfig.Toasts.Value, v => SuitAiConfig.Toasts.Value = v);
-        Toggle("Storm watch (no Claude)", SuitAiConfig.StormWatch.Value, v => SuitAiConfig.StormWatch.Value = v);
-        Cycle("Notice time", Mathf.RoundToInt(SuitAiConfig.ToastSeconds.Value) + " s", () =>
-        {
-            float[] steps = { 4f, 6f, 10f, 15f };
-            var cur = SuitAiConfig.ToastSeconds.Value;
-            SuitAiConfig.ToastSeconds.Value = steps.FirstOrDefault(s => s > cur + 0.01f) is var n && n > 0 ? n : steps[0];
-        });
-
-        Section("VOICE");
-        Toggle("Voice readback", SuitAiConfig.Voice.Value, v => { SuitAiConfig.Voice.Value = v; SuitVoice.RefreshAvailable(); if (!v) SuitVoice.Stop(); },
-            "Reads AI replies aloud in-process on CPU via sherpa-onnx Kokoro.");
-        Toggle("Read storm alerts", SuitAiConfig.VoiceAlerts.Value, v => SuitAiConfig.VoiceAlerts.Value = v,
-            "Reads storm alerts aloud when voice readback is on.");
-        Toggle("Only when panel is closed", SuitAiConfig.VoiceOnlyWhenClosed.Value, v => SuitAiConfig.VoiceOnlyWhenClosed.Value = v);
-        Cycle("Voice volume", Mathf.RoundToInt(SuitAiConfig.VoiceVolume.Value * 100) + "%", () =>
-        {
-            float[] steps = { 0.25f, 0.5f, 0.7f, 0.85f, 1f };
-            var cur = SuitAiConfig.VoiceVolume.Value;
-            SuitAiConfig.VoiceVolume.Value = steps.FirstOrDefault(s => s > cur + 0.01f) is var n && n > 0 ? n : steps[0];
-        });
-        Cycle("Voice speed", SuitAiConfig.VoiceSpeed.Value.ToString("0.##", CultureInfo.InvariantCulture) + "x", () =>
-        {
-            float[] steps = { 0.9f, 1f, 1.1f, 1.2f, 1.35f };
-            var cur = SuitAiConfig.VoiceSpeed.Value;
-            SuitAiConfig.VoiceSpeed.Value = steps.FirstOrDefault(s => s > cur + 0.01f) is var n && n > 0 ? n : steps[0];
-        });
-        Cycle("Read length", SuitAiConfig.VoiceMaxChars.Value <= 0 ? "Whole reply" : SuitAiConfig.VoiceMaxChars.Value + " chars", () =>
-        {
-            int[] steps = { 0, 600, 1200, 2400 };
-            int cur = SuitAiConfig.VoiceMaxChars.Value;
-            int idx = Array.IndexOf(steps, cur);
-            SuitAiConfig.VoiceMaxChars.Value = steps[(idx + 1) % steps.Length];
-        });
-        VoiceControlsRow();
-        Note("Voice status: " + SuitVoice.StatusSummary() + "  ·  Voice: Kokoro am_puck.");
-
-        Section("SUIT");
-        Toggle("Suit edit", SuitAiConfig.SuitEdit.Value, v => SuitAiConfig.SuitEdit.Value = v,
-            "Your Suit AI may change programmable suits.");
-        Toggle("Suit share", SuitAiConfig.SuitShare.Value, v => SuitAiConfig.SuitShare.Value = v,
-            "Other players' Suit AI may change your suit.");
-
-        Section("MULTIPLAYER");
-        bool hasNotesDir = !string.IsNullOrWhiteSpace(SuitAiConfig.SharedNotesDir.Value) && System.IO.Directory.Exists(SuitAiConfig.SharedNotesDir.Value.Trim());
-        Toggle("Share notes", SuitAiConfig.ShareNotes.Value, v => SuitAiConfig.ShareNotes.Value = v,
-            hasNotesDir
-                ? "Your device notes, for joining players who use your Claude. Your Claude reads what they write."
-                : "Set SharedNotesDir in the mod config first.");
-        var hostShares = _remote?.HostSharesNotes;
-        Toggle("Use host's notes", SuitAiConfig.UseHostNotes.Value, v => SuitAiConfig.UseHostNotes.Value = v,
-            "When you join with HOST PC" + (hostShares == false ? ". This host does not share notes." : ", if the host shares them."));
-
-        Section("READ FOLDERS");
-        Note(ReadGuard.Limit
-            ? "Your Claude reads its work folder, the Stationpedia, your device notes and these folders without asking. Anywhere else needs APPROVE, even with Auto. Keys, logins and browser data are always refused."
-            : "Off in the mod settings (LimitReads, main menu): your Claude reads any file without asking. Keys, logins and browser data are still refused.");
-        foreach (var dir in ReadGuard.ExtraFolders())
-        {
-            var folder = dir;
-            var row = Row(Ui.Escape(folder), null);
-            var rm = Chip(row, "REMOVE", () => { ReadGuard.RemoveFolder(folder); _settingsDirty = true; }, Ui.Tone.Normal, "Remove");
-            rm.FitWidth(10 * k, 58 * k);
-        }
-        AddFolderRow();
-        if (_folderError != null)
-        {
-            var err = Ui.Text(_settingsContent, _folderError, GameStyle.SmallSize * 0.8f, Theme.Danger, TextAlignmentOptions.TopLeft, true, "FolderError");
-            Ui.Layout(err, minH: GameStyle.SmallSize * 1.6f);
+            var section = name;
+            var b = Ui.Button(_settingsNav, section, () =>
+            {
+                _section = section;
+                _settingsDirty = true;
+                _settingsScroll.verticalNormalizedPosition = 1f;
+            }, section == _section ? Ui.Tone.Selected : Ui.Tone.Ghost, GameStyle.SmallSize * 0.8f, TextAlignmentOptions.MidlineLeft, "Section");
+            b.Layout.minHeight = b.Layout.preferredHeight = ChipH;
         }
 
-        Section("PANEL");
-        var pid = SuitAiConfig.Palette.Value;
-        Cycle("Colours", $"{pid} {Theme.NameOf(pid)}", () =>
+        Func<float, string> percent = v => Mathf.RoundToInt(v * 100) + "%";
+        switch (_section)
         {
-            var ids = Theme.Ids;
-            int i = Array.FindIndex(ids, x => string.Equals(x, SuitAiConfig.Palette.Value, StringComparison.OrdinalIgnoreCase));
-            SuitAiConfig.Palette.Value = ids[(i + 1) % ids.Length];
-            _settingsOpen = true; // the rebuild keeps this pane open
-        });
-        Swatches();
-        Cycle("Size", Scale.ToString("0.##", CultureInfo.InvariantCulture) + "x", () =>
-        {
-            float[] steps = { 0.6f, 0.7f, 0.8f, 0.9f, 1f, 1.1f, 1.25f };
-            var cur = Scale;
-            SuitAiConfig.UiScale.Value = steps.FirstOrDefault(s => s > cur + 0.01f) is var n && n > 0 ? n : steps[0];
-            _window.localScale = Vector3.one * Scale;
-            ClampWindow();
-        });
-        Cycle("Opacity", Mathf.RoundToInt(Theme.Opacity * 100) + "%", () =>
-        {
-            float[] steps = { 1f, 0.85f, 0.7f, 0.55f, 0.4f };
-            var cur = SuitAiConfig.Opacity.Value;
-            SuitAiConfig.Opacity.Value = steps.FirstOrDefault(s => s < cur - 0.01f) is var n && n > 0 ? n : steps[0];
-            _settingsOpen = true; // the rebuild keeps this pane open
-        });
-        Note($"PIN in the header keeps this window on screen while you play. Hold {MouseControlKey()} and click it to use it; click outside it, or press Esc, to get game control back. {SuitAiConfig.Hotkey.Value} also gives it focus.");
-        Note($"Custom colours: Palette = Custom and CustomPalette in BepInEx\\config\\{SuitAiMod.ModId}.cfg. Hotkey: {SuitAiConfig.Hotkey.Value}.");
+            case "PANEL":
+                DropButton("Colours", Theme.NameOf(SuitAiConfig.Palette.Value), 300 * k, menu =>
+                {
+                    foreach (var id in Theme.Ids)
+                    {
+                        var pick = id;
+                        PaletteItem(menu, pick, string.Equals(pick, SuitAiConfig.Palette.Value, StringComparison.OrdinalIgnoreCase), () => SuitAiConfig.Palette.Value = pick);
+                    }
+                });
+                if (string.Equals(SuitAiConfig.Palette.Value, Theme.CustomId, StringComparison.OrdinalIgnoreCase)) CustomColours();
+                Drop("Size", Scale, new[] { 0.6f, 0.7f, 0.8f, 0.9f, 1f, 1.1f, 1.25f, 1.4f, 1.6f }, percent, v =>
+                {
+                    SuitAiConfig.UiScale.Value = v;
+                    _window.localScale = Vector3.one * Scale;
+                    ClampWindow();
+                });
+                Drop("Opacity", Theme.Opacity, new[] { 1f, 0.9f, 0.8f, 0.7f, 0.6f, 0.5f, 0.4f, 0.3f }, percent, v => SuitAiConfig.Opacity.Value = v);
+                Note($"PIN in the header keeps this window on screen while you play. Hold {MouseControlKey()} and click it to use it; click outside it, or press Esc, to get game control back. {SuitAiConfig.Hotkey.Value} also gives it focus.");
+                break;
 
-        void Section(string title)
-        {
-            var t = Ui.Text(_settingsContent, title, GameStyle.SmallSize * 0.8f, Theme.Dim, TextAlignmentOptions.BottomLeft, false, "Section");
-            t.characterSpacing = 6f;
-            Ui.Layout(t, minH: GameStyle.SmallSize * 2.1f, prefH: GameStyle.SmallSize * 2.1f);
+            case "SESSIONS":
+                Toggle("Tool steps", SuitAiConfig.ShowSteps.Value, v => { SuitAiConfig.ShowSteps.Value = v; _dirty = true; },
+                    "The line under each reply that lists what the AI did.");
+                Toggle("New chats are temporary", SuitAiConfig.TempByDefault.Value, v => { SuitAiConfig.TempByDefault.Value = v; _dirty = true; },
+                    "After a break, your next message clears the old ones in that chat first, which uses less of your limits. TEMP on the session button switches the open chat to KEEP. Renaming keeps it too.");
+                Drop("Break before a temp chat is cleared", SuitAiConfig.TempIdleMinutes.Value, new[] { 5f, 15f, 30f, 60f, 120f, 240f },
+                    v => v < 120 ? $"{v:0} min" : $"{v / 60f:0.#} h", v => SuitAiConfig.TempIdleMinutes.Value = Mathf.RoundToInt(v));
+                Drop("Delete temp chats after", SuitAiConfig.TempDeleteHours.Value, new[] { 6f, 12f, 24f, 48f, 72f, 168f },
+                    v => v < 48 ? $"{v:0} h" : $"{v / 24f:0.#} days", v => SuitAiConfig.TempDeleteHours.Value = Mathf.RoundToInt(v));
+                Toggle("Continue small chats after a break", SuitAiConfig.TempContinueSmall.Value, v => SuitAiConfig.TempContinueSmall.Value = v,
+                    "Small temp chats continue instead of being cleared.");
+                Drop("Small means under", SuitAiConfig.TempMinTokens.Value, new[] { 20000f, 40000f, 60000f, 100000f },
+                    v => Tokens((long)v) + " tokens", v => SuitAiConfig.TempMinTokens.Value = Mathf.RoundToInt(v));
+                Note("With HOST PC, the host's times and size apply.");
+                break;
+
+            case "ALERTS":
+                Toggle("Sound when a reply arrives", SuitAiConfig.Sound.Value, v => SuitAiConfig.Sound.Value = v);
+                Drop("Volume", SuitAiConfig.SoundVolume.Value, new[] { 0f, 0.1f, 0.25f, 0.5f, 0.7f, 0.85f, 1f }, percent, v =>
+                {
+                    SuitAiConfig.SoundVolume.Value = v;
+                    AlertSound.Play(AlertSound.Kind.Reply);
+                });
+                Toggle("Notices at top of screen", SuitAiConfig.Toasts.Value, v => SuitAiConfig.Toasts.Value = v);
+                Drop("Notice time", SuitAiConfig.ToastSeconds.Value, new[] { 4f, 6f, 10f, 15f, 20f, 30f }, v => $"{v:0.#} s", v => SuitAiConfig.ToastSeconds.Value = v);
+                Toggle("Storm watch (no Claude)", SuitAiConfig.StormWatch.Value, v => SuitAiConfig.StormWatch.Value = v);
+                break;
+
+            case "VOICE":
+                Toggle("Voice readback", SuitAiConfig.Voice.Value, v => { SuitAiConfig.Voice.Value = v; SuitVoice.RefreshAvailable(); if (!v) SuitVoice.Stop(); },
+                    "Reads AI replies aloud in-process on CPU via sherpa-onnx Kokoro.");
+                Toggle("Read storm alerts", SuitAiConfig.VoiceAlerts.Value, v => SuitAiConfig.VoiceAlerts.Value = v,
+                    "Reads storm alerts aloud when voice readback is on.");
+                Toggle("Only when panel is closed", SuitAiConfig.VoiceOnlyWhenClosed.Value, v => SuitAiConfig.VoiceOnlyWhenClosed.Value = v);
+                Drop("Voice volume", SuitAiConfig.VoiceVolume.Value, new[] { 0f, 0.1f, 0.25f, 0.5f, 0.7f, 0.85f, 1f }, percent, v => SuitAiConfig.VoiceVolume.Value = v);
+                Drop("Voice speed", SuitAiConfig.VoiceSpeed.Value, new[] { 0.75f, 0.9f, 1f, 1.1f, 1.2f, 1.35f, 1.5f },
+                    v => v.ToString("0.##", CultureInfo.InvariantCulture) + "x", v => SuitAiConfig.VoiceSpeed.Value = v);
+                Drop("Read length", Mathf.Max(0, SuitAiConfig.VoiceMaxChars.Value), new[] { 0f, 600f, 1200f, 2400f, 4800f },
+                    v => v < 1 ? "Whole reply" : $"{v:0} chars", v => SuitAiConfig.VoiceMaxChars.Value = Mathf.RoundToInt(v));
+                VoiceControlsRow();
+                Note("Voice status: " + SuitVoice.StatusSummary() + "  ·  Voice: Kokoro am_puck.");
+                break;
+
+            case "SUIT":
+                Toggle("Suit edit", SuitAiConfig.SuitEdit.Value, v => SuitAiConfig.SuitEdit.Value = v,
+                    "Your Suit AI may change programmable suits.");
+                Toggle("Suit share", SuitAiConfig.SuitShare.Value, v => SuitAiConfig.SuitShare.Value = v,
+                    "Other players' Suit AI may change your suit.");
+                break;
+
+            case "MULTIPLAYER":
+                if (SuitAiNet.IsHost && _remote == null)
+                {
+                    var players = Row("Players", "Who may use your Claude (host mode).");
+                    var open = Chip(players, "OPEN", () => SetPopup(Popup.Players), Ui.Tone.Normal, "Players");
+                    open.FitWidth(10 * k, 58 * k);
+                }
+                bool hasNotesDir = !string.IsNullOrWhiteSpace(SuitAiConfig.SharedNotesDir.Value) && System.IO.Directory.Exists(SuitAiConfig.SharedNotesDir.Value.Trim());
+                Toggle("Share notes", SuitAiConfig.ShareNotes.Value, v => SuitAiConfig.ShareNotes.Value = v,
+                    hasNotesDir
+                        ? "Your device notes, for joining players who use your Claude. Your Claude reads what they write."
+                        : "Set SharedNotesDir in the mod config first.");
+                var hostShares = _remote?.HostSharesNotes;
+                Toggle("Use host's notes", SuitAiConfig.UseHostNotes.Value, v => SuitAiConfig.UseHostNotes.Value = v,
+                    "When you join with HOST PC" + (hostShares == false ? ". This host does not share notes." : ", if the host shares them."));
+                break;
+
+            case "READ FOLDERS":
+                Note(ReadGuard.Limit
+                    ? "Your Claude reads its work folder, the Stationpedia, your device notes and these folders without asking. Anywhere else needs APPROVE, even with Auto. Keys, logins and browser data are always refused."
+                    : "Off in the mod settings (LimitReads, main menu): your Claude reads any file without asking. Keys, logins and browser data are still refused.");
+                foreach (var dir in ReadGuard.ExtraFolders())
+                {
+                    var folder = dir;
+                    var row = Row(Ui.Escape(folder), null);
+                    var rm = Chip(row, "REMOVE", () => { ReadGuard.RemoveFolder(folder); _settingsDirty = true; }, Ui.Tone.Normal, "Remove");
+                    rm.FitWidth(10 * k, 58 * k);
+                }
+                AddFolderRow();
+                if (_folderError != null)
+                {
+                    var err = Ui.Text(_settingsContent, _folderError, GameStyle.SmallSize * 0.8f, Theme.Danger, TextAlignmentOptions.TopLeft, true, "FolderError");
+                    Ui.Layout(err, minH: GameStyle.SmallSize * 1.6f);
+                }
+                break;
         }
 
         RectTransform Row(string label, string note)
@@ -1427,24 +1702,146 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             b.Layout.minWidth = b.Layout.preferredWidth = 58 * k;
         }
 
-        void Cycle(string label, string value, Action next)
+        // A dropdown of numbers. A value set in the config file that is not one of the steps gets its own line.
+        void Drop(string label, float value, float[] steps, Func<float, string> show, Action<float> set)
+        {
+            var list = steps.ToList();
+            if (!list.Any(s => Same(s, value)))
+            {
+                list.Add(value);
+                list = (steps[0] <= steps[steps.Length - 1] ? list.OrderBy(s => s) : list.OrderByDescending(s => s)).ToList();
+            }
+            DropButton(label, show(value), 160 * k, menu =>
+            {
+                foreach (var step in list)
+                {
+                    var pick = step;
+                    MenuItem(menu, show(pick), Same(pick, value), true, () => { set(pick); _settingsDirty = true; });
+                }
+            });
+        }
+
+        bool Same(float a, float b) => Mathf.Abs(a - b) < 0.004f;
+
+        void DropButton(string label, string value, float width, Action<RectTransform> fill)
         {
             var row = Row(label, null);
-            var b = Chip(row, value.ToUpperInvariant(), () => { next(); _settingsDirty = true; }, Ui.Tone.Normal, "Cycle");
+            Ui.Btn b = null;
+            b = Chip(row, $"{value.ToUpperInvariant()}  {Down}", () => OpenMenu(b, width, fill), Ui.Tone.Normal, "Drop");
             b.FitWidth(10 * k, 58 * k);
         }
 
-        void Swatches()
+        // The seven colours of the Custom palette, each with its own picker.
+        void CustomColours()
         {
-            var row = Ui.Rect("Swatches", _settingsContent);
-            Ui.Row(row, 3 * k, new RectOffset(0, 0, (int)(2 * k), (int)(6 * k)), TextAnchor.MiddleLeft, false);
-            Ui.Layout(row, minH: 18 * k, prefH: 18 * k);
-            var p = Theme.Current;
-            foreach (var c in new[] { p.Bg, p.Line, p.Text, p.Dim, p.Accent, p.Warn, p.Danger })
+            DropButton("Start from", "Pick a palette", 300 * k, menu =>
+            {
+                foreach (var p in Theme.Builtin)
+                {
+                    var from = p;
+                    PaletteItem(menu, from.Id, false, () => SuitAiConfig.CustomPalette.Value = Theme.Join(from.Colours));
+                }
+            });
+            string[] names = { "Background", "Lines", "Text", "Dim text", "Highlight", "Warning", "Danger" };
+            var colours = Theme.Preview(Theme.CustomId).Colours;
+            for (int i = 0; i < names.Length; i++)
+            {
+                int index = i;
+                var row = Row(names[i], null);
+                var swatch = Ui.Rect("Swatch", row);
+                Ui.Box(swatch, colours[i], Theme.Line).raycastTarget = false;
+                Ui.Layout(swatch, minW: 28 * k, prefW: 28 * k, minH: 16 * k, prefH: 16 * k);
+                Ui.Btn b = null;
+                b = Chip(row, $"{Theme.Hex(colours[i])}  {Down}", () => OpenMenu(b, 320 * k, menu => ColourPicker(menu, colours[index], picked =>
+                {
+                    colours[index] = picked;
+                    SuitAiConfig.CustomPalette.Value = Theme.Join(colours);
+                    _settingsDirty = true;
+                })), Ui.Tone.Normal, "Colour");
+                b.FitWidth(10 * k, 58 * k);
+            }
+        }
+
+        // Hue, saturation and brightness bars and a hex field. The panel changes on APPLY, because that rebuilds it.
+        void ColourPicker(RectTransform menu, Color start, Action<Color> apply)
+        {
+            Color.RGBToHSV(start, out float hue, out float sat, out float val);
+            var top = Ui.Rect("Top", menu);
+            Ui.Row(top, 8 * k, expandHeight: false);
+            Ui.Layout(top, minH: ChipH + 4 * k, prefH: ChipH + 4 * k);
+            var preview = Ui.Rect("Preview", top);
+            var shown = Ui.Box(preview, start, Theme.Line);
+            Ui.Layout(preview, flexW: 1, minH: ChipH, prefH: ChipH);
+            var hex = MakeInputField(top, false, "#RRGGBB");
+            Ui.Layout(hex, minW: 130 * k, prefW: 130 * k, minH: ChipH, prefH: ChipH);
+            hex.characterLimit = 7;
+
+            var hueBar = Bar("HUE");
+            var satBar = Bar("SATURATION");
+            var valBar = Bar("BRIGHTNESS");
+            hueBar.Changed = v => { hue = v; Show(true); };
+            satBar.Changed = v => { sat = v; Show(true); };
+            valBar.Changed = v => { val = v; Show(true); };
+            hex.onValueChanged.AddListener(text =>
+            {
+                if (!Theme.TryParse(text, out var c)) return;
+                Color.RGBToHSV(c, out hue, out sat, out val);
+                Show(false);
+            });
+
+            var buttons = Ui.Rect("Buttons", menu);
+            Ui.Row(buttons, 6 * k, expandHeight: false);
+            Ui.Layout(buttons, minH: ChipH + 6 * k, prefH: ChipH + 6 * k);
+            Action done = () =>
+            {
+                var c = Color.HSVToRGB(hue, sat, val);
+                CloseMenu();
+                apply(c);
+            };
+            var ok = Chip(buttons, "APPLY", done, Ui.Tone.Accent, "Apply");
+            ok.FitWidth(12 * k);
+            var cancel = Chip(buttons, "CANCEL", CloseMenu, Ui.Tone.Normal, "Cancel");
+            cancel.FitWidth(12 * k);
+            hex.onSubmit.AddListener(_ => done());
+            Show(true);
+
+            void Show(bool writeHex)
+            {
+                var c = Color.HSVToRGB(hue, sat, val);
+                shown.color = c;
+                if (writeHex) hex.SetTextWithoutNotify(Theme.Hex(c));
+                hueBar.Show(hue, x => Color.HSVToRGB(x, 1f, 1f));
+                satBar.Show(sat, x => Color.HSVToRGB(hue, x, Mathf.Max(val, 0.3f)));
+                valBar.Show(val, x => Color.HSVToRGB(hue, sat, x));
+            }
+
+            ColourBar Bar(string label)
+            {
+                var row = Ui.Rect("Bar", menu);
+                Ui.Row(row, 8 * k, expandHeight: false);
+                Ui.Layout(row, minH: ChipH, prefH: ChipH);
+                var t = Ui.Text(row, label, GameStyle.SmallSize * 0.75f, Theme.Dim, TextAlignmentOptions.MidlineLeft, false, "Label");
+                Ui.Layout(t, minW: 95 * k, prefW: 95 * k);
+                return ColourBar.Make(row, 16 * k);
+            }
+        }
+
+        void PaletteItem(RectTransform menu, string id, bool selected, Action pick)
+        {
+            var b = MenuItem(menu, id == Theme.CustomId ? "Custom" : $"{id}  {Theme.NameOf(id)}", selected, true,
+                () => { pick(); _settingsDirty = true; });
+            var row = Ui.Rect("Swatches", b.Button.transform);
+            row.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            row.anchorMin = row.anchorMax = row.pivot = new Vector2(1, 0.5f);
+            row.sizeDelta = new Vector2(7 * 13 * k, 12 * k);
+            row.anchoredPosition = new Vector2(-8 * k, 0);
+            Ui.Row(row, 2 * k);
+            var p = Theme.Preview(id);
+            foreach (var c in p.Colours)
             {
                 var s = Ui.Rect("Swatch", row);
-                Ui.Box(s, c, Theme.Line);
-                Ui.Layout(s, minW: 18 * k, prefW: 18 * k, minH: 12 * k, prefH: 12 * k);
+                Ui.Box(s, c, Theme.Line).raycastTarget = false;
+                Ui.Layout(s, flexW: 1);
             }
         }
 
@@ -1490,7 +1887,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
     private void FocusInput()
     {
-        if (!_input) return;
+        if (!_input || !_input.gameObject.activeInHierarchy) return;
         try
         {
             EventSystem.current?.SetSelectedGameObject(_input.gameObject);
@@ -1507,6 +1904,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _input.text = "";
         _ai.Send(text);
         SetPopup(Popup.None);
+        SetSettings(false);
         _forceScroll = true;
         _dirty = true;
         FocusInput();
@@ -1796,73 +2194,6 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             return;
         }
 
-        if (_popup == Popup.Models)
-        {
-            // Only models whose program is installed on this PC. Through the host (HOST PC), the host's Claude models.
-            // Antigravity runs on this PC for the local player only, never through the host.
-            bool local = _ai is SuitAiController c && c.IsLocal;
-            bool claude = !local || SuitAiConfig.ResolveClaudePath() != null;
-            bool agy = local && SuitAiConfig.ResolveAgyPath() != null;
-            if (!claude && !agy)
-            {
-                Ui.Text(_listContent, "No AI program found on this PC. Install Claude Code (then run claude and type /login), or the Google Antigravity CLI (then run agy once to sign in). Then reopen this list.",
-                    GameStyle.SmallSize, Theme.Dim);
-                return;
-            }
-            Heading("MODEL");
-            Ui.Text(_listContent, claude && agy
-                ? "For this session. Changing it keeps the conversation; switching between Claude Code and Antigravity starts a new session."
-                : "For this session. Changing it keeps the conversation.", GameStyle.SmallSize * 0.9f, Theme.Dim);
-            var current = _ai.Active?.Model ?? SuitAiConfig.DefaultModel.Value;
-            var groups = new List<(string provider, IEnumerable<ModelOption> models)>();
-            if (claude) groups.Add(("Claude Code", SuitAiController.Models));
-            if (agy) groups.Add(("Antigravity", SuitAiController.AgyModels));
-            foreach (var (provider, models) in groups)
-            {
-                if (groups.Count > 1) Ui.Text(_listContent, provider.ToUpperInvariant(), GameStyle.SmallSize * 0.8f, Theme.Dim).characterSpacing = 4f;
-                foreach (var m in models) ModelButton(m, provider == "Claude Code" ? m.Alias : "");
-            }
-            return;
-
-            void ModelButton(ModelOption m, string tag)
-            {
-                var alias = m.Alias;
-                var b = Ui.Button(_listContent, tag.Length == 0 ? m.Label : $"{m.Label}   <color={dim}>{tag}</color>", () =>
-                {
-                    _ai.SetModel(alias);
-                    SuitAiConfig.DefaultModel.Value = alias;
-                    SetPopup(Popup.None);
-                    FocusInput();
-                }, alias == current ? Ui.Tone.Selected : Ui.Tone.Normal, GameStyle.SmallSize, TextAlignmentOptions.MidlineLeft);
-                b.Layout.preferredHeight = h * 0.85f;
-            }
-        }
-
-        if (_popup == Popup.Effort)
-        {
-            Heading("THINKING EFFORT");
-            Ui.Text(_listContent, "Higher thinks longer and uses more of your limits.", GameStyle.SmallSize * 0.9f, Theme.Dim);
-            var cur = _ai.Active != null ? _ai.Active.Effort : SuitAiConfig.DefaultEffort.Value;
-            if (string.IsNullOrEmpty(cur)) cur = null;
-            var agyEffort = SuitAiController.IsAgy(_ai.Active?.Model);
-            foreach (var opt in new string[] { null }.Concat(SuitAiController.Efforts))
-            {
-                var value = opt;
-                var label = SuitAiController.EffortLabel(value)
-                    + (value == null ? $"   <color={dim}>{(agyEffort ? "Antigravity" : "Claude Code")} default</color>" : "")
-                    + (agyEffort && value == "max" ? $"   <color={dim}>same as Xhigh in Antigravity</color>" : "");
-                var b = Ui.Button(_listContent, label, () =>
-                {
-                    _ai.SetEffort(value);
-                    SuitAiConfig.DefaultEffort.Value = value ?? "";
-                    SetPopup(Popup.None);
-                    FocusInput();
-                }, value == cur ? Ui.Tone.Selected : Ui.Tone.Normal, GameStyle.SmallSize, TextAlignmentOptions.MidlineLeft);
-                b.Layout.preferredHeight = h * 0.85f;
-            }
-            return;
-        }
-
         Heading("SESSIONS");
         _sessionsKey = SessionsKey();
         foreach (var s in _ai.Sessions.ToList())
@@ -1939,6 +2270,11 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _playersVersion = SuitAiAccess.Version;
         string dim = Theme.Hex(Theme.Dim), acc = Theme.Hex(Theme.Accent), warn = Theme.Hex(Theme.Warn);
         float bs = GameStyle.SmallSize * 0.85f;
+        var top = Ui.Rect("Top", _listContent);
+        Ui.Row(top, 6 * k, expandHeight: false);
+        Ui.Layout(top, minH: ChipH, prefH: ChipH, flexH: 0);
+        var back = Chip(top, "BACK TO SETTINGS", () => { _section = "MULTIPLAYER"; SetSettings(true); }, Ui.Tone.Normal, "Back");
+        back.FitWidth(12 * k);
         Ui.Text(_listContent, "Host mode lets a player use your Claude (your usage and limits). Players using their own Claude only need to join the game.",
             GameStyle.SmallSize, Theme.Dim);
 

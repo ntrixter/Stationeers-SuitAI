@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.10.3</Version>
+  <Version>0.11.5</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
@@ -17,7 +17,7 @@ Runs on [b]Claude Code[/b] (Claude models) or [b]Google Antigravity[/b] (Gemini 
 
 [h2]What it does[/h2]
 [list]
-[*]Chat in a suit HUD panel with six colour palettes (or your own), adjustable size (0.6x to 1.25x) and opacity. Choose the model and thinking effort; the model list shows the programs installed on your PC.
+[*]Chat in a suit HUD panel with six colour palettes (or your own), adjustable size (60% to 160%) and opacity. Choose the model and thinking effort; the model list shows the programs installed on your PC.
 [*]PIN keeps the panel on screen while you walk and work, so you can read its instructions. Hold Left Alt and click it to use it; click outside it to get control back.
 [*]Replies with tables and coloured text. Select text with the mouse and copy it with Ctrl+C.
 [*]IC view beside the chat: the IC code the AI reads or changes, live, with the running line, errors and what changed.
@@ -67,6 +67,21 @@ Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity,
 Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
+[h3]Version 0.11.5[/h3]
+[list]
+[*]Less crowded top bar. Model, thinking effort, MY PC / HOST PC and WRITES are now at the bottom right, under SEND.
+[*]Settings are a full page with a list of sections, and values such as size, opacity, colours and volume are dropdowns. Esc or the settings button goes back to the chat.
+[*]TEMP / KEEP is inside the session button: click the word to switch the open chat.
+[*]The session list and the settings hide the message box, so it is clear that no chat is open for typing.
+[*]Custom colours can be set in Settings, PANEL: pick Custom, then change each of the seven colours, or start from another palette.
+[*]Resize the panel from any corner. The corner now stays under the mouse at every Size setting.
+[*]PLAYERS (host) is in Settings, MULTIPLAYER.
+[*]The temp session times and size can be set in Settings, SESSIONS.
+[*]Changing colours or opacity keeps your place in the settings and the text you were typing.
+[*]The panel closes when you leave the game for the main menu.
+[*]When a usage window has ended, the meter shows only the percentage until the next reset time is known.
+[/list]
+
 [h3]Version 0.10.3[/h3]
 [list]
 [*]New: temp sessions (Settings, SESSIONS, off by default). After an hour without use, your next message clears the chat first and keeps its title, instead of paying for the whole old conversation again. Old temp chats are deleted 24 hours after their last use.

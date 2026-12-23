@@ -12,6 +12,9 @@ internal sealed class Palette
     public string Name;
     public Color Bg, Line, Text, Dim, Accent, Warn, Danger;
 
+    /// <summary>All seven, in the order CustomPalette lists them.</summary>
+    public Color[] Colours => new[] { Bg, Line, Text, Dim, Accent, Warn, Danger };
+
     public static Palette Make(string id, string name, params string[] hex)
     {
         var c = hex.Select(Theme.Parse).ToArray();
@@ -70,7 +73,13 @@ internal static class Theme
         return Builtin.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Builtin[0];
     }
 
-    /// <summary>Palette ids in the order the settings picker cycles through them.</summary>
+    /// <summary>The colours of a palette that may not be the current one, for the swatches in the settings.</summary>
+    public static Palette Preview(string id) => Resolve(id, SuitAiConfig.CustomPalette?.Value ?? DefaultCustom);
+
+    /// <summary>Colours as the text CustomPalette holds.</summary>
+    public static string Join(Color[] colours) => string.Join(", ", colours.Select(Hex));
+
+    /// <summary>Palette ids in the order the settings list shows them.</summary>
     public static string[] Ids => Builtin.Select(p => p.Id).Concat(new[] { CustomId }).ToArray();
 
     public static string NameOf(string id) =>
