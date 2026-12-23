@@ -24,6 +24,17 @@ It covers single player, listen hosts, joining players and Windows dedicated ser
   Logic Transmitter link). The chip shows NO STORM, STORM m:ss (incoming) or IN STORM. `General.StormHotkey` (empty by
   default) does the same with the panel closed. The storm watch (settings, on by default) checks every minute and shows
   a notice when a storm is incoming, starts and ends. A Weather Station indoors reads no storm.
+- **Temp sessions** (settings -> **SESSIONS**, off by default): new chats are temporary. After a break
+  (`Sessions.TempIdleMinutes`, 60) your next message clears the chat first and keeps its title, because going back to a long
+  one bills the whole conversation again. The old messages can't be restored. A temp chat is deleted `Sessions.TempDeleteHours` (24) after its last use, with its Claude
+  transcript; the open one never is.
+  - **TEMP / KEPT** in the header shows the open chat's state; press it to keep the chat or make it temporary. Renaming keeps it.
+  - When the open temp chat is stale, a notice above the input says that your next message clears it.
+    **CONTINUE THIS ONE** carries on with it instead.
+  - **Continue small chats after a break** (on): chats under `Sessions.TempMinTokens` (40000) continue instead of being cleared.
+  - With HOST PC, each player has their own two switches; the host's config sets the times and the size.
+- **/clear** empties the open chat. Its title, model, effort and temp or kept state stay; the messages and the Claude
+  transcript are deleted and can't be restored. Works in HOST PC too. Antigravity keeps its own copy of the conversation.
 - **IC** opens the IC view beside the chat. **WRITES: ASK / AUTO** sets whether changes wait for Approve.
 - **Voice readback** (settings -> **VOICE**): reads AI replies aloud 100% offline on CPU inside the mod using `sherpa-onnx` with the Kokoro model (`kokoro-multi-lang-v1_0`, about 333 MB download) with zero GPU impact while playing. Storm alerts can be read aloud too.
   - On first setup, click **DOWNLOAD VOICE PACK** in Settings -> **VOICE** (or run `scripts/Install-VoiceRuntime.ps1`) to install the native `sherpa-onnx` runtime and INT8 model into `%LOCALAPPDATA%\SuitAI\Voice\` (kept outside the Stationeers mod folder so LaunchPad does not scan native DLLs).

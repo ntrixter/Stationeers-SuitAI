@@ -62,7 +62,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     }
     private Meter _five, _seven, _context;
     private Ui.Btn _pinBtn;
-    private Ui.Btn _sessionBtn, _newBtn, _modelBtn, _effortBtn, _writesBtn, _sendBtn, _modeBtn, _playersBtn, _icBtn, _gearBtn, _stormBtn;
+    private Ui.Btn _sessionBtn, _newBtn, _tempBtn, _modelBtn, _effortBtn, _writesBtn, _sendBtn, _modeBtn, _playersBtn, _icBtn, _gearBtn, _stormBtn;
     private string _stormLine; // answer to a STORM press, shown in the status line for a while
     private float _stormLineUntil;
     private int _playersVersion = -1;
@@ -72,6 +72,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private RectTransform _settingsPane, _settingsContent;
     private IcView _icView;
     private TextMeshProUGUI _emptyHint;
+    private RectTransform _staleBar;
     private TMP_InputField _input;
     private Toasts _toasts;
     private RectTransform _accessBar;
@@ -526,6 +527,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         BuildHeader(k);
         BuildAccess(k);
         BuildBody(k);
+        BuildStale(k);
         BuildInput(k);
         BuildUsage(k);
         BuildResizeHandle(k);
@@ -570,6 +572,9 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
         _newBtn = Chip(bar, "+ NEW", () => { _ai.NewSession(); SetPopup(Popup.None); FocusInput(); }, Ui.Tone.Accent, "New");
         _newBtn.FitWidth(10 * k);
+
+        _tempBtn = Chip(bar, "TEMP", () => { var s = _ai.Active; if (s != null) _ai.SetTemp(s, !s.Temp); }, Ui.Tone.Normal, "Temp");
+        _tempBtn.Button.gameObject.SetActive(false);
 
         var spacer = Ui.Rect("Spacer", bar);
         Ui.Layout(spacer, flexW: 1, minW: 6 * k);
@@ -667,7 +672,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         Ui.Column(_chatContent, 10 * k, new RectOffset((int)(12 * k), (int)(14 * k), (int)(10 * k), (int)(10 * k)));
 
         var key = SuitAiConfig.Hotkey.Value.ToString();
-        _emptyHint = Ui.Text(_chatContent, $"Suit AI online. Ask about your base, devices or IC code.\nEnter sends  ·  Shift+Enter new line  ·  Esc or {key} closes",
+        _emptyHint = Ui.Text(_chatContent, $"Suit AI online. Ask about your base, devices or IC code.\nEnter sends  ·  Shift+Enter new line  ·  Esc or {key} closes\n/clear empties this chat",
             GameStyle.SmallSize, Theme.Dim, TextAlignmentOptions.Center, true, "Hint");
 
         var listHost = Ui.Rect("List", _chatBox);
@@ -725,6 +730,20 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             _icView.Width = Mathf.Clamp(w, _icView.MinWidth, Mathf.Max(_icView.MinWidth, max));
         };
         s.Done = () => SuitAiConfig.IcWidth.Value = Mathf.Round(_icView.Width);
+    }
+
+    // Above the input while the open temp session is stale, so the fresh start is no surprise.
+    private void BuildStale(float k)
+    {
+        _staleBar = Ui.Rect("Stale", _window);
+        Ui.LeftBar(_staleBar, Theme.WithAlpha(Color.Lerp(Theme.Current.Bg, Theme.Warn, 0.12f), 1f), Theme.Warn);
+        Ui.Row(_staleBar, 8 * k, new RectOffset((int)(14 * k), (int)(10 * k), (int)(4 * k), (int)(4 * k)), TextAnchor.MiddleLeft, false);
+        Ui.Layout(_staleBar, minH: ChipH + 8 * k, prefH: ChipH + 8 * k, flexH: 0);
+        var label = Ui.Text(_staleBar, "This temp chat is stale. Your next message clears it first.", GameStyle.SmallSize, Theme.Text, TextAlignmentOptions.MidlineLeft);
+        Ui.Layout(label, flexW: 1);
+        var go = Chip(_staleBar, "CONTINUE THIS ONE", () => { _ai.ContinueStale(); FocusInput(); }, Ui.Tone.Normal, "Continue");
+        go.FitWidth(12 * k);
+        _staleBar.gameObject.SetActive(false);
     }
 
     private void BuildInput(float k)
@@ -985,6 +1004,19 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
         _sessionBtn.Layout.minWidth = 60 * _k;
         _sessionBtn.SetTone(_popup == Popup.Sessions ? Ui.Tone.Selected : Ui.Tone.Normal);
         _newBtn.SetInteractable(!_ai.Busy);
+
+        // Hidden for players who don't use temp sessions.
+        var active = _ai.Active;
+        bool showTemp = !string.IsNullOrEmpty(active?.Id) && (active.Temp || SuitAiConfig.TempByDefault.Value);
+        if (_tempBtn.Button.gameObject.activeSelf != showTemp) _tempBtn.Button.gameObject.SetActive(showTemp);
+        bool stale = showTemp && _ai.ActiveStale;
+        if (_staleBar.gameObject.activeSelf != stale) _staleBar.gameObject.SetActive(stale);
+        if (showTemp)
+        {
+            var tempText = active.Temp ? $"{(stale ? "STALE" : "TEMP")}  <color={Theme.Hex(Theme.Dim)}>KEEP</color>" : "KEPT";
+            if (_tempBtn.Label.text != tempText) { _tempBtn.SetText(tempText); _tempBtn.FitWidth(10 * _k); }
+            _tempBtn.SetTone(active.Temp ? Ui.Tone.Warn : Ui.Tone.Normal);
+        }
 
         var alias = _ai.Active?.Model ?? SuitAiConfig.DefaultModel.Value;
         var effort = _ai.Active != null ? _ai.Active.Effort : SuitAiConfig.DefaultEffort.Value;
@@ -1249,6 +1281,12 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
 
         Section("CHAT");
         Toggle("Tool steps", SuitAiConfig.ShowSteps.Value, v => { SuitAiConfig.ShowSteps.Value = v; _dirty = true; });
+
+        Section("SESSIONS");
+        Toggle("New chats are temporary", SuitAiConfig.TempByDefault.Value, v => { SuitAiConfig.TempByDefault.Value = v; _dirty = true; },
+            $"After {SuitAiConfig.TempIdleMinutes.Value} min without use, your next message clears the old ones in that chat first, which uses less of your limits. Old temp chats are deleted after {SuitAiConfig.TempDeleteHours.Value} h. KEEP in the header, or renaming, keeps one.");
+        Toggle("Continue small chats after a break", SuitAiConfig.TempContinueSmall.Value, v => SuitAiConfig.TempContinueSmall.Value = v,
+            $"Temp chats under {Tokens(SuitAiConfig.TempMinTokens.Value)} tokens continue instead of being cleared.");
 
         Section("ALERTS");
         Toggle("Sound when a reply arrives", SuitAiConfig.Sound.Value, v => SuitAiConfig.Sound.Value = v);
@@ -1858,7 +1896,8 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
             }
             else
             {
-                var label = $"{Ui.Escape(s.Name)}\n<size=75%><color={dim}>{SuitAiController.LabelFor(s.Model)}  ·  {s.LastUsed.ToString("MMM d h:mm tt", CultureInfo.InvariantCulture)}</color></size>";
+                var temp = s.Temp ? $"<color={Theme.Hex(Theme.Warn)}>TEMP</color>  ·  " : "";
+                var label = $"{Ui.Escape(s.Name)}\n<size=75%><color={dim}>{temp}{SuitAiController.LabelFor(s.Model)}  ·  {s.LastUsed.ToString("MMM d h:mm tt", CultureInfo.InvariantCulture)}</color></size>";
                 var main = Ui.Button(row, label, () =>
                 {
                     _ai.Select(session);
@@ -1888,7 +1927,7 @@ public sealed class SuitAiPanel : MonoBehaviour, IModal
     private string SessionsKey()
     {
         var sb = new System.Text.StringBuilder(_ai.Active?.Id);
-        foreach (var s in _ai.Sessions) sb.Append('|').Append(s.Id).Append('/').Append(s.Name).Append('/').Append(s.Model).Append('/').Append(s.LastUsed.Ticks);
+        foreach (var s in _ai.Sessions) sb.Append('|').Append(s.Id).Append('/').Append(s.Name).Append('/').Append(s.Model).Append('/').Append(s.LastUsed.Ticks).Append(s.Temp ? "/t" : "");
         return sb.ToString();
     }
 

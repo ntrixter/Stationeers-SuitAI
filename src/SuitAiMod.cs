@@ -13,7 +13,7 @@ public sealed class SuitAiMod : ModBehaviour
 {
     public const string ModId = "com.local.suitai";
     public const string DisplayName = "Suit AI";
-    public const string Version = "0.9.0";
+    public const string Version = "0.10.3";
 
     public override void OnLoaded(ContentHandler contentHandler)
     {
@@ -69,6 +69,11 @@ public static class SuitAiConfig
     public static ConfigEntry<string> DefaultModel;
     public static ConfigEntry<string> DefaultEffort;
     public static ConfigEntry<string> WriteApproval;
+    public static ConfigEntry<bool> TempByDefault;
+    public static ConfigEntry<bool> TempContinueSmall;
+    public static ConfigEntry<int> TempMinTokens;
+    public static ConfigEntry<int> TempIdleMinutes;
+    public static ConfigEntry<int> TempDeleteHours;
     public static ConfigEntry<float> UiScale;
     public static ConfigEntry<float> Opacity;
     public static ConfigEntry<bool> Pinned;
@@ -134,6 +139,16 @@ public static class SuitAiConfig
         WriteApproval = File.Bind("General", "WriteApproval", "Ask",
             new ConfigDescription("Ask = Approve/Deny prompt for writes. Auto = approve writes automatically.",
                 new AcceptableValueList<string>("Ask", "Auto")));
+        TempByDefault = File.Bind("Sessions", "TempByDefault", false,
+            "New chats are temporary. After a break of TempIdleMinutes your next message clears the temp chat first and keeps its title, which uses less of your limits than going back to a long one. KEEP in the panel turns a temp chat into a normal one.");
+        TempContinueSmall = File.Bind("Sessions", "TempContinueSmall", true,
+            "Continue small chats after a break. On = a temp chat smaller than TempMinTokens continues instead of being cleared. Off = every temp chat is cleared after the break.");
+        TempMinTokens = File.Bind("Sessions", "TempMinTokens", 40000,
+            new ConfigDescription("Context size, in tokens, below which a temp chat counts as small. Set by the host for players using HOST PC.", new AcceptableValueRange<int>(0, 1000000)));
+        TempIdleMinutes = File.Bind("Sessions", "TempIdleMinutes", 60,
+            new ConfigDescription("Minutes without use after which the next message clears a temp chat first. Set by the host for players using HOST PC.", new AcceptableValueRange<int>(1, 1440)));
+        TempDeleteHours = File.Bind("Sessions", "TempDeleteHours", 24,
+            new ConfigDescription("Hours after its last use before a temp chat and its Claude transcript are deleted. The open chat is never deleted. Set by the host for players using HOST PC.", new AcceptableValueRange<int>(1, 720)));
         UiScale = File.Bind("Appearance", "UiScale", 1f,
             new ConfigDescription("Panel scale.", new AcceptableValueRange<float>(0.6f, 1.6f)));
         Opacity = File.Bind("Appearance", "Opacity", 1f,

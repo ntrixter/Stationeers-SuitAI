@@ -50,6 +50,9 @@ internal sealed class RemoteSuitAi : ISuitAi
     // Use host's notes as last sent to the host in host mode (null = not sent since access was granted).
     private bool? _sentNotes;
 
+    // The two temp session settings as last sent to the host in host mode.
+    private bool _sentTemp, _sentSmall;
+
     /// <summary>From the host's state: whether it shares its device notes (null = not heard yet).</summary>
     public bool? HostSharesNotes { get; private set; }
 
@@ -65,6 +68,7 @@ internal sealed class RemoteSuitAi : ISuitAi
     public string Status { get; private set; } = "Connecting";
     public string LastModelName { get; private set; }
     public int PendingApprovals => _active?.Log?.Count(e => e.Approval != null && !e.Approval.Resolved) ?? 0;
+    public bool ActiveStale { get; private set; }
     public UsageWindow FiveHour { get; private set; }
     public UsageWindow SevenDay { get; private set; }
 
@@ -189,6 +193,18 @@ internal sealed class RemoteSuitAi : ISuitAi
         SuitMcp.RelayDown = linked ? null : RelayDownReason;
         SendSuitPrefs();
         SendNotesPref();
+        SendTempPrefs();
+    }
+
+    // The host creates this player's sessions, so it needs both settings.
+    private void SendTempPrefs()
+    {
+        if (_access != "allowed") return; // hello carries them first
+        bool temp = SuitAiConfig.TempByDefault.Value, small = SuitAiConfig.TempContinueSmall.Value;
+        if (_sentTemp == temp && _sentSmall == small) return;
+        _sentTemp = temp;
+        _sentSmall = small;
+        SuitAiNet.SendToHost(new JObject { ["op"] = "temp-pref", ["temp"] = temp, ["small"] = small });
     }
 
     // The host's Claude for this player uses the shared notes only while this is on.
@@ -282,7 +298,13 @@ internal sealed class RemoteSuitAi : ISuitAi
                 _authTries = 0;
                 // Full resend of this player's sessions from the host.
                 _sentNotes = SuitAiConfig.UseHostNotes.Value;
-                SuitAiNet.SendToHost(new JObject { ["op"] = "hello", ["v"] = 2, ["auto"] = SuitAiConfig.AutoApprove, ["notes"] = _sentNotes });
+                _sentTemp = SuitAiConfig.TempByDefault.Value;
+                _sentSmall = SuitAiConfig.TempContinueSmall.Value;
+                SuitAiNet.SendToHost(new JObject
+                {
+                    ["op"] = "hello", ["v"] = 2, ["auto"] = SuitAiConfig.AutoApprove, ["notes"] = _sentNotes,
+                    ["temp"] = _sentTemp, ["small"] = _sentSmall,
+                });
             }
         }
         else
@@ -305,6 +327,7 @@ internal sealed class RemoteSuitAi : ISuitAi
             Busy = (bool?)h["busy"] == true;
             Status = (string)h["status"] ?? "Standby";
             LastModelName = (string)h["model"];
+            ActiveStale = (bool?)h["stale"] == true;
             FiveHour = ReadWindow(h["five"]);
             SevenDay = ReadWindow(h["seven"]);
             var auto = (bool?)h["auto"];
@@ -323,6 +346,7 @@ internal sealed class RemoteSuitAi : ISuitAi
                 s.LastUsed = (DateTime?)t["used"] ?? DateTime.Now;
                 s.ContextUsed = (long?)t["cu"] ?? 0;
                 s.ContextSize = (long?)t["cs"] ?? 0;
+                s.Temp = (bool?)t["tmp"] == true;
                 _sessions.Add(s);
             }
 
@@ -422,6 +446,12 @@ internal sealed class RemoteSuitAi : ISuitAi
 
     public void Select(SessionInfo s) { if (s != null && Ready()) SuitAiNet.SendToHost(new JObject { ["op"] = "select", ["id"] = s.Id }); }
 
+    public void ContinueStale()
+    {
+        if (_active == null || !Ready()) return;
+        SuitAiNet.SendToHost(new JObject { ["op"] = "continue", ["id"] = _active.Id });
+    }
+
     public SessionInfo NewSession()
     {
         if (Ready()) SuitAiNet.SendToHost(new JObject { ["op"] = "new" });
@@ -436,6 +466,14 @@ internal sealed class RemoteSuitAi : ISuitAi
     }
 
     public void Delete(SessionInfo s) { if (s != null && Ready()) SuitAiNet.SendToHost(new JObject { ["op"] = "delete", ["id"] = s.Id }); }
+
+    public void SetTemp(SessionInfo s, bool temp)
+    {
+        if (s == null || !Ready()) return;
+        s.Temp = temp; // the host's next state confirms it
+        SuitAiNet.SendToHost(new JObject { ["op"] = "temp", ["id"] = s.Id, ["on"] = temp });
+        ContentChanged?.Invoke();
+    }
 
     public void SetModel(string alias) { if (Ready()) SuitAiNet.SendToHost(new JObject { ["op"] = "model", ["alias"] = alias }); }
 

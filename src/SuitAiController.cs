@@ -87,6 +87,16 @@ public sealed partial class SuitAiController : ISuitAi
     /// <summary>Remote players: their Use host's notes setting, sent from their panel.</summary>
     public bool UseHostNotes { get; set; }
 
+    /// <summary>Remote players: their "new chats are temporary" and "continue small chats" settings, sent from their panel.</summary>
+    public bool RemoteTempByDefault { get; set; }
+    public bool RemoteContinueSmall { get; set; } = true;
+
+    private bool TempByDefault => _local ? SuitAiConfig.TempByDefault.Value : RemoteTempByDefault;
+    private bool ContinueSmall => _local ? SuitAiConfig.TempContinueSmall.Value : RemoteContinueSmall;
+
+    // The stale temp session the player chose to continue: their next message stays in it, however old it is.
+    private string _continueId;
+
     /// <summary>The shared notes folder this player's Claude may use: remote players with Use host's notes on, while the host shares them.</summary>
     private string Notes => !_local && UseHostNotes ? RemoteSandbox.SharedNotes : null;
 
@@ -100,6 +110,7 @@ public sealed partial class SuitAiController : ISuitAi
         Store = new SessionStore(dataDir);
         var active = Store.Find(Store.Index.ActiveId) ?? Store.Ordered.FirstOrDefault();
         if (active != null) Select(active);
+        DeleteExpiredTemps();
     }
 
     // ---------- sessions ----------
@@ -126,9 +137,79 @@ public sealed partial class SuitAiController : ISuitAi
         if (!_local && IsAgy(model)) model = "sonnet"; // Antigravity runs only for the local player
         if (_local) model = InstalledModel(model);
         var effort = Active != null ? Active.Effort : NullIfEmpty(SuitAiConfig.DefaultEffort.Value);
-        var s = Store.Create(model, effort);
+        var s = Store.Create(model, effort, TempByDefault);
         Select(s);
+        DeleteExpiredTemps();
         return s;
+    }
+
+    /// <summary>Makes a session temp, or keeps it.</summary>
+    public void SetTemp(SessionInfo s, bool temp)
+    {
+        if (s == null || s.Temp == temp) return;
+        s.Temp = temp;
+        s.TempSince = temp ? DateTime.Now : default;
+        Store.Save();
+        Changed();
+    }
+
+    private void DeleteExpiredTemps() =>
+        Store.DeleteExpired(TimeSpan.FromHours(SuitAiConfig.TempDeleteHours.Value), Active, WorkDir);
+
+    /// <summary>The open session is a temp one that was idle too long: the next message clears it first.</summary>
+    public bool ActiveStale
+    {
+        get
+        {
+            var s = Active;
+            if (s == null || !s.Temp || Busy || _continueId == s.Id) return false;
+            if (DateTime.Now - s.LastUsed < TimeSpan.FromMinutes(SuitAiConfig.TempIdleMinutes.Value)) return false;
+            // ContextUsed 0 = size not known, so it does not count as small.
+            if (ContinueSmall && s.ContextUsed > 0 && s.ContextUsed < SuitAiConfig.TempMinTokens.Value) return false;
+            return s.Log.Any(e => e.Kind == EntryKind.User);
+        }
+    }
+
+    /// <summary>The next message continues the open session even though it is stale.</summary>
+    public void ContinueStale() => _continueId = Active?.Id;
+
+    private void ClearSession()
+    {
+        if (Active.Log.All(e => e.Kind != EntryKind.User))
+        {
+            Add(EntryKind.System, "This session is already empty.");
+            return;
+        }
+        ResetActive();
+        Add(EntryKind.System, "Session cleared.");
+    }
+
+    // Empties the open session. Its title, model, effort and temp or kept state stay; the messages and Claude Code's
+    // transcript are deleted. A new id keeps the old conversation from being resumed.
+    private void ResetActive()
+    {
+        var old = Active;
+        var s = Store.Create(old.Model, old.Effort, old.Temp);
+        s.Name = old.Name;
+        s.Named = true; // the next message must not rename it
+        s.Created = old.Created;
+        s.TempSince = old.TempSince;
+        Select(s);
+        Store.Delete(old, WorkDir);
+    }
+
+    // After a long break the whole conversation is billed again, so an idle temp session is cleared before the message.
+    private void RenewIdleTemp()
+    {
+        bool stale = ActiveStale;
+        _continueId = null;
+        if (!stale) return;
+        var idle = DateTime.Now - Active.LastUsed;
+
+        ResetActive();
+        DeleteExpiredTemps();
+        var ago = idle.TotalMinutes < 120 ? $"{(int)idle.TotalMinutes} min" : idle.TotalHours < 48 ? $"{(int)idle.TotalHours} h" : $"{(int)idle.TotalDays} days";
+        Add(EntryKind.System, $"Session cleared: it was idle for {ago}.");
     }
 
     public void Rename(SessionInfo s, string name)
@@ -136,6 +217,7 @@ public sealed partial class SuitAiController : ISuitAi
         if (string.IsNullOrWhiteSpace(name)) return;
         s.Name = name.Trim();
         s.Named = true;
+        s.Temp = false; // a name means the player wants to find it again
         Store.Save();
     }
 
@@ -161,7 +243,7 @@ public sealed partial class SuitAiController : ISuitAi
         // Claude Code and Antigravity keep separate histories, so switching between them starts a new session.
         if (IsAgy(alias) != IsAgy(Active.Model) && Active.Log.Any(e => e.Kind == EntryKind.User))
         {
-            Select(Store.Create(alias, Active.Effort));
+            Select(Store.Create(alias, Active.Effort, Active.Temp));
             Add(EntryKind.System, $"New session with {LabelFor(alias)}. Claude Code and Antigravity conversations can't continue in each other.");
             return;
         }
@@ -202,11 +284,13 @@ public sealed partial class SuitAiController : ISuitAi
         text = text?.Trim();
         if (string.IsNullOrEmpty(text) || Busy) return;
         if (Active == null) NewSession();
+        if (text.Equals("/clear", StringComparison.OrdinalIgnoreCase)) { ClearSession(); return; }
         if (!_local && text.StartsWith("/"))
         {
-            Add(EntryKind.Error, "Slash commands are not available to joining players.");
+            Add(EntryKind.Error, "Slash commands other than /clear are not available to joining players.");
             return;
         }
+        if (!text.StartsWith("/")) RenewIdleTemp(); // a slash command is about the open session
 
         if (!Active.Named && Active.Log.All(e => e.Kind != EntryKind.User))
             Active.Name = text.Length > 40 ? text.Substring(0, 40).TrimEnd() + "…" : text;

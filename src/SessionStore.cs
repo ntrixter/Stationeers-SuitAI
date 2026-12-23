@@ -54,6 +54,10 @@ public sealed class SessionInfo
     public DateTime Created;
     public DateTime LastUsed;
     public bool Named;
+    /// <summary>Temp session: a message after a long break starts a fresh one, and this one is deleted later.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool Temp;
+    /// <summary>When a kept session was made temp, so an old one still gets the full time before it is deleted.</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public DateTime TempSince;
     /// <summary>IC tabs the player closed in this session's IC view.</summary>
     public List<long> ClosedIcs;
 
@@ -97,7 +101,7 @@ public sealed class SessionStore
 
     public SessionInfo Find(string id) => Index.Sessions.FirstOrDefault(s => s.Id == id);
 
-    public SessionInfo Create(string model, string effort = null)
+    public SessionInfo Create(string model, string effort = null, bool temp = false)
     {
         var s = new SessionInfo
         {
@@ -105,6 +109,7 @@ public sealed class SessionStore
             Name = "New session",
             Model = model,
             Effort = effort,
+            Temp = temp,
             Created = DateTime.Now,
             LastUsed = DateTime.Now,
             Log = new List<ChatEntry>()
@@ -160,6 +165,18 @@ public sealed class SessionStore
         var sideDir = Path.Combine(projectDir, s.Id);
         try { if (Directory.Exists(sideDir)) Directory.Delete(sideDir, true); }
         catch (Exception e) { Log.Warn("Could not delete " + sideDir + ": " + e.Message); }
+    }
+
+    /// <summary>Deletes temp sessions not used for the given time. Never the open one.</summary>
+    public void DeleteExpired(TimeSpan age, SessionInfo open, string workingDirectory)
+    {
+        var now = DateTime.Now;
+        foreach (var s in Index.Sessions.Where(s => s.Temp && s != open && s.Id != Index.ActiveId
+                     && now - s.LastUsed > age && now - s.TempSince > age).ToList())
+        {
+            Log.Info($"Deleted temp session {s.Id}, last used {s.LastUsed:yyyy-MM-dd HH:mm}.");
+            Delete(s, workingDirectory);
+        }
     }
 
     public static string TranscriptDir(string workingDirectory)

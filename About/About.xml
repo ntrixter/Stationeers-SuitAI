@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.9.0</Version>
+  <Version>0.10.3</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
@@ -67,6 +67,16 @@ Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity,
 Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
+[h3]Version 0.10.3[/h3]
+[list]
+[*]New: temp sessions (Settings, SESSIONS, off by default). After an hour without use, your next message clears the chat first and keeps its title, instead of paying for the whole old conversation again. Old temp chats are deleted 24 hours after their last use.
+[*]A notice above the input shows when a temp chat is stale and will be cleared. CONTINUE THIS ONE carries on with it instead.
+[*]New: /clear empties the open chat and keeps its title. The old messages are deleted.
+[*]TEMP / KEPT in the header: press it to keep a temp chat, with its history. Renaming a temp chat keeps it too.
+[*]Continue small chats after a break (on by default): temp chats under 40,000 tokens continue instead.
+[*]The idle time, size and delete time are in the mod settings. With HOST PC, the host's values apply.
+[/list]
+
 [h3]Version 0.9.0[/h3]
 [list]
 [*]New: voice readback (Settings, VOICE). Reads AI replies aloud offline on the CPU with the Kokoro voice. Nothing downloads until you press Download Voice Pack (about 333 MB, once, checksum checked).

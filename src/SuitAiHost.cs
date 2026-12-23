@@ -145,7 +145,9 @@ internal static class SuitAiHost
                 p.Sent.Clear();
                 if (o["auto"] != null) ai.AutoApprove = (bool)o["auto"];
                 ai.UseHostNotes = (bool?)o["notes"] == true;
+                SetTempPrefs(ai, o);
                 break;
+            case "temp-pref": SetTempPrefs(ai, o); break;
             case "notes": ai.UseHostNotes = (bool?)o["on"] == true; break;
             case "send": ai.Send((string)o["text"]); break;
             case "interrupt": ai.Interrupt(); break;
@@ -158,13 +160,21 @@ internal static class SuitAiHost
             }
             case "auto": ai.AutoApprove = (bool?)o["on"] == true; break;
             case "select": { var s = ai.Store.Find((string)o["id"]); if (s != null) ai.Select(s); break; }
+            case "continue": if (ai.Active?.Id == (string)o["id"]) ai.ContinueStale(); break;
             case "new": ai.NewSession(); break;
             case "rename": { var s = ai.Store.Find((string)o["id"]); if (s != null) ai.Rename(s, (string)o["name"]); break; }
             case "delete": { var s = ai.Store.Find((string)o["id"]); if (s != null) ai.Delete(s); break; }
+            case "temp": { var s = ai.Store.Find((string)o["id"]); if (s != null) ai.SetTemp(s, (bool?)o["on"] == true); break; }
             case "model": { var m = (string)o["alias"]; if (SuitAiController.Models.Any(x => x.Alias == m)) ai.SetModel(m); break; }
             case "effort": ai.SetEffort((string)o["effort"]); break;
         }
         p.Dirty = true;
+    }
+
+    private static void SetTempPrefs(SuitAiController ai, JObject o)
+    {
+        ai.RemoteTempByDefault = (bool?)o["temp"] == true;
+        ai.RemoteContinueSmall = (bool?)o["small"] != false;
     }
 
     // Only called for an allowed connection, so conn carries a Steam ID verified by Steam.
@@ -200,12 +210,13 @@ internal static class SuitAiHost
             ["auto"] = ai.AutoApprove,
             ["notes"] = RemoteSandbox.SharedNotes != null, // the host shares its notes
             ["active"] = ai.Active?.Id,
+            ["stale"] = ai.ActiveStale,
             ["five"] = Window(ai.FiveHour),
             ["seven"] = Window(ai.SevenDay),
             ["sessions"] = new JArray(ai.Sessions.Select(s => new JObject
             {
                 ["id"] = s.Id, ["name"] = s.Name, ["model"] = s.Model, ["effort"] = s.Effort, ["used"] = s.LastUsed,
-                ["cu"] = s.ContextUsed, ["cs"] = s.ContextSize,
+                ["cu"] = s.ContextUsed, ["cs"] = s.ContextSize, ["tmp"] = s.Temp,
             })),
         };
         var headerText = header.ToString(Newtonsoft.Json.Formatting.None);

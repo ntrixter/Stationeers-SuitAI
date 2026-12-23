@@ -13,6 +13,10 @@ public interface ISuitAi : IDisposable
     string Status { get; }
     string LastModelName { get; }
     int PendingApprovals { get; }
+    /// <summary>The open session is an idle temp one: the next message clears it first.</summary>
+    bool ActiveStale { get; }
+    /// <summary>The next message continues the open session even though it is stale.</summary>
+    void ContinueStale();
     UsageWindow FiveHour { get; }
     UsageWindow SevenDay { get; }
     bool AutoApprove { get; set; }
@@ -25,6 +29,8 @@ public interface ISuitAi : IDisposable
     SessionInfo NewSession();
     void Rename(SessionInfo s, string name);
     void Delete(SessionInfo s);
+    /// <summary>Makes a session temp, or keeps it.</summary>
+    void SetTemp(SessionInfo s, bool temp);
     void SetModel(string alias);
     void SetEffort(string effort);
     void Send(string text);
