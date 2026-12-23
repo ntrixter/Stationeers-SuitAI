@@ -24,6 +24,8 @@ Runs on [b]Claude Code[/b] (Claude models) or [b]Google Antigravity[/b] (Gemini 
 [*]With the panel closed, a reply or approval shows as a short notice at the top of the screen, with a sound.
 [*]Voice readback (Settings, VOICE): replies and storm alerts read aloud, offline on the CPU (Kokoro voice, about 333 MB one-time download). Nothing is sent online.
 [*]Storm check without the AI (no usage): the STORM button reads a powered Weather Station on a StationMCP Gateway in your reach. A storm watch warns you when a storm is coming, starts and ends.
+[*]Alerts from your IC code: a comment line #!I or #!A tells players near the gateway when the chip reaches it. ALERTS keeps the history, with ASK, mute and clear. An alarm tells you when such a chip stops.
+[*]IC prompts (#!P, off by default): a short read-only check by the host's Claude that can raise an alert.
 [*]Game tools through StationMCP: list devices on a data network, read and write logic values, read and write IC10 code and chip memory.
 [*]Chips outside IC Housings: Laptop, Advanced Tablet, AIMeE, Survival Belt and devices such as Filtration or Air Conditioners.
 [*]Suits: read the suits players are wearing, online or offline. Hardsuit and HARM suits can also be changed while SUIT EDIT is on.
@@ -69,36 +71,19 @@ Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.
   <ChangeLog>
 [h3]Version 0.12.2[/h3]
 [list]
+[*]New: alerts from IC code. Put a comment on its own line: #!I text for info or #!A text for an alarm. It fires when the chip reaches the line. {r0}, {sp} and {db.Setting} fill in live values, cd=60 sets how often it can repeat, and notify= picks who hears it. Without the mod they are normal comments.
+[*]New: ALERTS in the header. History for each save, with filters, CLEAR, CLEAR FOR ALL, MUTE, IC (opens the chip's code) and ASK (asks your AI about that alert).
+[*]Players in range of the chip's StationMCP Gateway get its alerts. Players on the host's allow list who are out of range get them when they come in range.
+[*]Stopped-chip alarm: warns you when a chip with alert lines has an error or loses power. It goes quiet when the chip runs again or is turned off.
+[*]Alert settings for each type: notice, sound, voice, repeat and a TEST button. Also quiet mode, a new alarm sound and volume up to 300%.
+[*]Alerts still show and sound while the panel is pinned in the background.
+[*]New: AI prompts from IC code (#!P text), off by default. The host's Claude does a short read-only check and can raise one alert. The host sets the model and hourly limit.
+[*]Your AI can read your alerts, and clear them for you.
+[*]The panel remembers its position and size.
+[*]Your settings are backed up and put back if an update resets them. Settings that give others access are listed for you to check instead.
 [*]Security patches.
-[*]Settings that go back to their default when the mod updates are put back at the first start of the new version, with one notice. Settings that give access to others or skip approvals are only named, so you can check them.
-[*]The PROMPTS list counts tokens once.
-[*]Shorter alert texts: the chip's name and the word error no longer show twice.
 [/list]
-[h3]Version 0.12.1[/h3]
-[list]
-[*]Pinned panel: alerts now show their notice and repeat their sound while the panel is in the background. Giving it focus stops both, like opening it. Notices keep clear of the panel.
-[*]Info alerts, AI results and approvals use Suit AI's own chime at every volume, so they no longer sound like walking into a new area.
-[*]TEST on each alert type in Settings, ALERTS plays its sound at the current volume and shows a sample notice.
-[*]A muted alert says MUTED until when, and its menu has UNMUTE.
-[*]CLEAR and CLEAR FOR ALL work on the first click, also while alerts keep coming in.
-[*]ASK shows your question and one line about the alert in the chat. The AI still gets all of its data.
-[*]Stopped-chip alarms end when the chip runs again or its housing is turned off or removed. The entry says resolved and when.
-[*]Editing an alert line makes it a new alert at once, instead of a repeat of the old text.
-[*]Players in host mode can see the host's IC prompts and change their settings (Settings, PROMPTS) after joining, also on a dedicated server.
-[*]AI prompt notes and kept sessions are now separate per save.
-[*]Suit AI keeps the last 5 copies of your settings outside the game folder and puts them back if the settings file is lost.
-[*]The panel remembers its position and size after a restart.
-[/list]
-[h3]Version 0.12.0[/h3]
-[list]
-[*]Alerts from IC code: a comment line #!I (info) or #!A (alarm) raises an alert when the chip reaches it. {r0}, {sp}, {db.Setting} fill in live values; cd= sets the line's cooldown, notify= who hears it. Without the mod the lines are plain comments.
-[*]ALERTS in the header: the alert history per save, with filters, CLEAR, CLEAR FOR ALL, ASK (send the alert to your AI with your question), IC and MUTE. Storm notices go into it too.
-[*]Players near a StationMCP Gateway on the chip's network hear its alerts. Players in host mode who are away get them when they come in range, unless someone cleared them for everyone.
-[*]Stopped-chip alarm: a chip with alert lines that has an error or loses power while On.
-[*]Alert settings per kind (alarm, info, storm, AI result, chip stopped): notice, sound, voice, repeat. Quiet mode, muted chips and lines. A new alarm sound, and volumes up to 300%.
-[*]IC prompts (#!P, host only, off by default): a short read-only check on the host's Claude when a chip reaches the line, which can raise one alert. Cheapest model by default, a per-hour limit, and a rules file the host keeps (ic-prompt-rules.md).
-[*]Your AI can read alerts (get_alerts) and clear them for you (clear_alert), and is told when there are uncleared ones.
-[/list]
+
 [h3]Version 0.11.5[/h3]
 [list]
 [*]Less crowded top bar. Model, thinking effort, MY PC / HOST PC and WRITES are now at the bottom right, under SEND.
@@ -122,15 +107,6 @@ Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.
 [*]TEMP / KEPT in the header: press it to keep a temp chat, with its history. Renaming a temp chat keeps it too.
 [*]Continue small chats after a break (on by default): temp chats under 40,000 tokens continue instead.
 [*]The idle time, size and delete time are in the mod settings. With HOST PC, the host's values apply.
-[/list]
-
-[h3]Version 0.9.0[/h3]
-[list]
-[*]New: voice readback (Settings, VOICE). Reads AI replies aloud offline on the CPU with the Kokoro voice. Nothing downloads until you press Download Voice Pack (about 333 MB, once, checksum checked).
-[*]Each reply has a SPEAK button while voice is on and installed. It shows dots while the voice loads and STOP while it plays.
-[*]New: storm alerts read aloud (Read storm alerts, on by default with voice). An alert waits until the current speech ends.
-[*]Speech cleanup for game text: units, numbers, Mk II names, tables and game words such as Autolathe or Electrolyzer. Long IDs are skipped.
-[*]Settings: voice speed, volume and read length (whole reply by default).
 [/list]
   </ChangeLog>
 
