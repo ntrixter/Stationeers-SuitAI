@@ -227,6 +227,8 @@ internal static class SuitAiNet
 
 // The game maps message types to a fixed byte table. These patches add Suit AI's type at index 249.
 // Both the table lookups and their callers are patched, in case the small lookups are inlined.
+// LaunchPad's networking replaces the two callers as well, once any mod uses it. Every prefix runs, even after one skips
+// the original, so ours go last and do nothing when the byte was already read or written. Otherwise nobody can join.
 [HarmonyPatch(typeof(MessageFactory), nameof(MessageFactory.GetTypeFromIndex))]
 internal static class GetTypeFromIndexPatch
 {
@@ -252,8 +254,10 @@ internal static class GetIndexFromTypePatch
 [HarmonyPatch(typeof(RocketBinaryReader), nameof(RocketBinaryReader.ReadMessageType))]
 internal static class ReadMessageTypePatch
 {
-    private static bool Prefix(RocketBinaryReader __instance, ref Type __result)
+    [HarmonyPriority(Priority.Last)]
+    private static bool Prefix(RocketBinaryReader __instance, ref Type __result, bool __runOriginal)
     {
+        if (!__runOriginal) return false;
         byte index = __instance.ReadByte();
         __result = index == SuitAiNetMessage.TypeIndex ? typeof(SuitAiNetMessage) : MessageFactory.GetTypeFromIndex(index);
         return false;
@@ -263,8 +267,10 @@ internal static class ReadMessageTypePatch
 [HarmonyPatch(typeof(RocketBinaryWriter), nameof(RocketBinaryWriter.WriteMessageType))]
 internal static class WriteMessageTypePatch
 {
-    private static bool Prefix(RocketBinaryWriter __instance, Type value)
+    [HarmonyPriority(Priority.Last)]
+    private static bool Prefix(RocketBinaryWriter __instance, Type value, bool __runOriginal)
     {
+        if (!__runOriginal) return false;
         if (value != typeof(SuitAiNetMessage)) return true;
         __instance.WriteByte(SuitAiNetMessage.TypeIndex);
         return false;

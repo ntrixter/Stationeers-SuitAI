@@ -3,7 +3,7 @@
   <Name>Suit AI</Name>
   <ModID>com.local.suitai</ModID>
   <Author>ntrixter</Author>
-  <Version>0.12.2</Version>
+  <Version>0.12.3</Version>
   <ModSide>Both</ModSide>
   <WorkshopHandle>3853152005</WorkshopHandle>
 
@@ -69,6 +69,11 @@ Multiplayer: a joining player picks MY PC (their own Claude Code or Antigravity,
 Settings: the mod settings at the main menu, or BepInEx\config\com.local.suitai.cfg]]></InGameDescription>
 
   <ChangeLog>
+[h3]Version 0.12.3[/h3]
+[list]
+[*]Fixed: nobody could join a multiplayer game when Suit AI was used together with a mod that uses LaunchPad's networking.
+[/list]
+
 [h3]Version 0.12.2[/h3]
 [list]
 [*]New: alerts from IC code. Put a comment on its own line: #!I text for info or #!A text for an alarm. It fires when the chip reaches the line. {r0}, {sp} and {db.Setting} fill in live values, cd=60 sets how often it can repeat, and notify= picks who hears it. Without the mod they are normal comments.
